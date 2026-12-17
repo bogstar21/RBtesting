@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_task_form2_runbot_test" model="ir.ui.view">
+        <field name="name">project.task.form.runbot.test</field>
+        <field name="model">project.task</field>
+        <field name="inherit_id" ref="project.view_task_form2"/>
+        <field name="arch" type="xml">
+
+            <!-- Smart button, next to the other stat buttons -->
+            <xpath expr="//div[@name='button_box']" position="inside">
+                <button name="action_run_runbot_scenario" type="object"
+                        class="oe_stat_button" icon="fa-flask">
+                    <div class="o_field_widget o_stat_info">
+                        <span class="o_stat_text">Runbot Test</span>
+                        <field name="runbot_test_status" widget="badge"
+                               decoration-info="runbot_test_status == 'draft'"
+                               decoration-success="runbot_test_status == 'passed'"
+                               decoration-warning="runbot_test_status == 'bug_confirmed'"
+                               decoration-danger="runbot_test_status == 'error'"/>
+                    </div>
+                </button>
+            </xpath>
+
+            <!-- Notebook tab, after the existing tabs -->
+            <xpath expr="//notebook" position="inside">
+                <page string="Runbot Test" name="runbot_test">
+                    <div class="alert alert-warning" role="alert">
+                        Never paste real customer personal data, VAT numbers or production
+                        credentials into a (public) Runbot scenario.
+                    </div>
+                    <group>
+                        <group string="Target Runbot">
+                            <field name="runbot_url" placeholder="https://xxxxx.runbot.odoo.com"/>
+                            <field name="runbot_db"/>
+                            <field name="runbot_login"/>
+                            <field name="runbot_api_key" password="True"/>
+                        </group>
+                        <group string="Result">
+                            <field name="runbot_test_status" widget="badge"
+                                   decoration-info="runbot_test_status == 'draft'"
+                                   decoration-success="runbot_test_status == 'passed'"
+                                   decoration-warning="runbot_test_status == 'bug_confirmed'"
+                                   decoration-danger="runbot_test_status == 'error'"/>
+                        </group>
+                    </group>
+                    <div class="mb-3">
+                        <button name="action_run_runbot_scenario" type="object"
+                                string="Run on Runbot" class="oe_highlight"
+                                icon="fa-play"/>
+                    </div>
+                    <group string="Scenario (JSON)">
+                        <field name="runbot_scenario_json" nolabel="1" colspan="2"
+                               placeholder='{"steps": [ ... ]}'/>
+                    </group>
+                    <group string="Execution Log">
+                        <field name="runbot_execution_log" nolabel="1" colspan="2" readonly="1"/>
+                    </group>
+                </page>
+            </xpath>
+
+        </field>
+    </record>
+</odoo>
