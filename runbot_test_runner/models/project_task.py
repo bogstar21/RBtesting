@@ -24,6 +24,8 @@ _logger = logging.getLogger(__name__)
 REF_RE = re.compile(r"^\$ref:([A-Za-z0-9_\-]+)\.([A-Za-z0-9_]+)$")
 RPC_TIMEOUT = 120          # seconds, per RPC call
 MAX_TRACE_CHARS = 6000     # cap on a single traceback written to the log
+# Some Runbot hosts sit behind a firewall that blocks the default "Python-xmlrpc" agent (403).
+USER_AGENT = "Mozilla/5.0 (compatible; OdooRunbotRunner/1.0; +https://www.odoo.com)"
 
 
 class ScenarioError(Exception):
@@ -34,6 +36,8 @@ class ScenarioError(Exception):
 # XML-RPC transports with a timeout (ServerProxy has none by default)
 # --------------------------------------------------------------------------
 class _TimeoutTransport(xmlrpc.client.Transport):
+    user_agent = USER_AGENT
+
     def __init__(self, timeout, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._timeout = timeout
@@ -45,6 +49,8 @@ class _TimeoutTransport(xmlrpc.client.Transport):
 
 
 class _TimeoutSafeTransport(xmlrpc.client.SafeTransport):
+    user_agent = USER_AGENT
+
     def __init__(self, timeout, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._timeout = timeout
@@ -162,6 +168,13 @@ class ProjectTask(models.Model):
         except xmlrpc.client.ProtocolError as e:
             summary = f"HTTP error {e.errcode} {e.errmsg} (check the Runbot URL / is the build still alive?)"
             logline(f"ERROR - {summary}")
+            try:  # help diagnose who answered (e.g. a CDN/firewall vs the Odoo build itself)
+                hdrs = {k.lower(): v for k, v in e.headers.items()}
+                keep = {k: hdrs[k] for k in ("server", "cf-ray", "via", "content-type", "x-odoo-dbfilter") if k in hdrs}
+                logline(f"    URL: {e.url}")
+                logline(f"    Response headers: {keep}")
+            except Exception:
+                pass
         except (socket.timeout, TimeoutError):
             summary = f"Connection timed out after {RPC_TIMEOUT}s (Runbot may be sleeping or the step is too slow)."
             logline(f"ERROR - {summary}")
