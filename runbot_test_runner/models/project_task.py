@@ -4,6 +4,7 @@ via XML-RPC, from the Odoo server itself, and log the outcome on the task.
 
 Compatible with Odoo 17 / 18 / 19 (uses only stdlib xmlrpc, no extra pip deps).
 """
+import http.cookiejar
 import ipaddress
 import json
 import logging
@@ -11,6 +12,8 @@ import re
 import socket
 import time
 import traceback
+import urllib.error
+import urllib.request
 import xmlrpc.client
 from urllib.parse import urlparse
 
@@ -68,6 +71,63 @@ def _proxy(base_url, endpoint):
         transport=transport_cls(RPC_TIMEOUT),
         allow_none=True,
     )
+
+
+# --------------------------------------------------------------------------
+# RPC clients: same interface (authenticate / execute_kw), two transports.
+#  * _XmlRpcClient  : /xmlrpc/2/*  (standard external API)
+#  * _WebSessionClient : /web/session/authenticate + /web/dataset/call_kw
+#    (what the browser uses; fallback when a host blocks /xmlrpc, e.g. Runbot -> 403)
+# --------------------------------------------------------------------------
+class _XmlRpcClient:
+    name = "XML-RPC"
+
+    def __init__(self, base_url):
+        self.base = base_url
+        self._object = _proxy(base_url, "object")
+
+    def authenticate(self, db, login, password):
+        return _proxy(self.base, "common").authenticate(db, login, password, {})
+
+    def execute_kw(self, db, uid, password, model, method, args, kwargs):
+        return self._object.execute_kw(db, uid, password, model, method, args, kwargs)
+
+
+class _WebSessionClient:
+    name = "web-session JSON-RPC"
+
+    def __init__(self, base_url):
+        self.base = base_url
+        self._opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+    def _post(self, path, params):
+        url = self.base + path
+        payload = json.dumps({"jsonrpc": "2.0", "method": "call", "params": params, "id": 1}).encode()
+        req = urllib.request.Request(url, data=payload, headers={
+            "Content-Type": "application/json", "User-Agent": USER_AGENT})
+        try:
+            with self._opener.open(req, timeout=RPC_TIMEOUT) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raise xmlrpc.client.ProtocolError(url, e.code, str(e.reason), e.headers)
+        err = data.get("error")
+        if err:
+            info = err.get("data") or {}
+            text = info.get("debug") or info.get("message") or err.get("message") or "Unknown error"
+            raise xmlrpc.client.Fault(err.get("code", 1), text)
+        return data.get("result")
+
+    def authenticate(self, db, login, password):
+        try:
+            res = self._post("/web/session/authenticate", {"db": db, "login": login, "password": password})
+        except xmlrpc.client.Fault:
+            return False  # wrong credentials / unknown db -> caller reports "Authentication failed"
+        return (res or {}).get("uid") or False
+
+    def execute_kw(self, db, uid, password, model, method, args, kwargs):
+        return self._post(f"/web/dataset/call_kw/{model}/{method}", {
+            "model": model, "method": method, "args": args, "kwargs": kwargs})
 
 
 # --------------------------------------------------------------------------
@@ -236,11 +296,18 @@ class ProjectTask(models.Model):
 
         # --- Authentication (the key itself is never logged) ---
         logline(f"Connecting to {url} (db={db}, login={login})")
-        uid = _proxy(url, "common").authenticate(db, login, key, {})
+        client = _XmlRpcClient(url)
+        try:
+            uid = client.authenticate(db, login, key)
+        except xmlrpc.client.ProtocolError as e:
+            if e.errcode not in (403, 404, 405):
+                raise
+            logline(f"XML-RPC endpoint refused ({e.errcode}); falling back to web-session JSON-RPC")
+            client = _WebSessionClient(url)
+            uid = client.authenticate(db, login, key)
         if not uid:
             raise ScenarioError("Authentication failed (uid is False): check database, login and API key/password.")
-        logline(f"Authenticated, uid={uid}")
-        models_proxy = _proxy(url, "object")
+        logline(f"Authenticated via {client.name}, uid={uid}")
 
         refs = {}          # step_id -> {"id": 12} or {"result": [...]}
         status, summary = "draft", "No assert step found in the scenario; status left as Draft."
@@ -268,7 +335,7 @@ class ProjectTask(models.Model):
             t0 = time.time()
 
             if step_type == "action":
-                result = models_proxy.execute_kw(db, uid, key, model, method, args, kwargs)
+                result = client.execute_kw(db, uid, key, model, method, args, kwargs)
                 self._store_ref(refs, step_id, method, result)
                 logline(f"    OK in {time.time() - t0:.2f}s -> result={_short(result)}")
                 continue
@@ -279,7 +346,7 @@ class ProjectTask(models.Model):
                 raise ScenarioError(f"Step '{step_id}': 'expect' must be 'success' or 'error'.")
             last_assert_seen = True
             try:
-                result = models_proxy.execute_kw(db, uid, key, model, method, args, kwargs)
+                result = client.execute_kw(db, uid, key, model, method, args, kwargs)
                 outcome, detail = "success", f"returned {_short(result)}"
                 self._store_ref(refs, step_id, method, result)
             except xmlrpc.client.Fault as fault:
