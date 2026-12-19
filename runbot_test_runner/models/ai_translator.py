@@ -70,6 +70,7 @@ Rules:
    - Odoo 18 and 19: "type" is "consu" (goods), "service" or "combo". There is NO "product" value. A storable product is {"type": "consu", "is_storable": true}.
    - Odoo 18 and 19 name list views <list>, and stock.move.line uses "quantity" (not "qty_done").
    If the version is unknown, prefer the Odoo 18 conventions.
+9. The remote database is REUSED across runs and already contains demo data (e.g. a warehouse with short name "WH"), so unique-constrained values must differ every run. Append the built-in run token "${ref:run.id}" (4 random letters/digits) to every value that must be unique: warehouse "code" (max 5 chars, so use e.g. "W${ref:run.id}"), warehouse/product/partner/location names, product "default_code", partner "ref". Example: {"name": "Test Co ${ref:run.id}"}. Never use "run" as a step id.
 8. Never hard-code database ids of existing records (companies, UoMs, picking types, locations, routes). Look them up first with a "search" step and use "$ref:<step_id>.result.0"."""
 
 
