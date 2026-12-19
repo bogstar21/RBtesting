@@ -247,7 +247,14 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
         t0 = time.time()
 
         if step_type == "action":
-            result = client.execute_kw(db, uid, key, model, method, args, kwargs)
+            try:
+                result = client.execute_kw(db, uid, key, model, method, args, kwargs)
+            except xmlrpc.client.Fault as fault:
+                detail = fault_summary(fault)
+                logline(f"    FAILED in {time.time() - t0:.2f}s - {detail}")
+                logline(f"    Remote traceback:\n{str(fault.faultString or '')[:MAX_TRACE_CHARS]}")
+                step_outcomes.append(f"{index}. [FAIL] {step_id} ({model}.{method}) - {detail}")
+                return "error", f"Step '{step_id}' failed: {detail}", step_outcomes
             store_ref(refs, step_id, method, result)
             elapsed = time.time() - t0
             logline(f"    OK in {elapsed:.2f}s -> result={short_repr(result)}")
