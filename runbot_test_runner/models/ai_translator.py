@@ -64,7 +64,25 @@ Rules:
 5. For "assert" steps:
    - Set "expect": "error" if reproducing a crash/ValidationError/UserError, optionally with "expect_error_contains": "<short substring>".
    - Set "expect": "success" if checking normal completion or wrong computed values, optionally with "expect_result": { ... } for dict subset matching or exact expected value.
-6. Include at least one "assert" step at the end representing the expected outcome or bug check."""
+6. Include at least one "assert" step at the end representing the expected outcome or bug check.
+7. The user message states the TARGET ODOO VERSION. Use only model/field names and selection values valid for THAT version. Important differences:
+   - Odoo 17: product.template "type" is "consu" (goods, not tracked), "service", or "product" (storable).
+   - Odoo 18 and 19: "type" is "consu" (goods), "service" or "combo". There is NO "product" value. A storable product is {"type": "consu", "is_storable": true}.
+   - Odoo 18 and 19 name list views <list>, and stock.move.line uses "quantity" (not "qty_done").
+   If the version is unknown, prefer the Odoo 18 conventions.
+8. Never hard-code database ids of existing records (companies, UoMs, picking types, locations, routes). Look them up first with a "search" step and use "$ref:<step_id>.result.0"."""
+
+
+def guess_odoo_version(*texts):
+    """Guess '18.0' / '17.0' / 'master' from a Runbot build name or URL such as 136979578-18-0-all."""
+    for text in texts:
+        text = text or ""
+        match = re.search(r"(?:^|[/.\-])(\d{2})-(\d)(?:[-.]|$)", text)
+        if match:
+            return f"{match.group(1)}.{match.group(2)}"
+        if re.search(r"(?:^|[/.\-])master(?:[-./]|$)", text):
+            return "master"
+    return ""
 
 
 class AITranslationError(Exception):
@@ -141,7 +159,7 @@ def _call_gemini(endpoint, api_key, model, user_prompt):
 def _call_anthropic(endpoint, api_key, model, user_prompt):
     payload = {
         "model": model,
-        "max_tokens": 2048,
+        "max_tokens": 4096,
         "temperature": 0.1,
         "system": SYSTEM_PROMPT,
         "messages": [{"role": "user", "content": user_prompt}],
@@ -196,12 +214,16 @@ def resolve_ai_config(env):
     }
 
 
-def translate_steps_to_json(env, steps_text, task_title="", config_override=None):
+def translate_steps_to_json(env, steps_text, task_title="", config_override=None, odoo_version=""):
     """Convert plain-text reproduction steps into formatted, validated JSON string."""
     if not steps_text or not steps_text.strip():
         raise AITranslationError("Write the steps to reproduce first.")
     cfg = config_override or resolve_ai_config(env)
-    user_prompt = f"Task title: {task_title}\n\nSteps to reproduce:\n{steps_text.strip()}" if task_title else steps_text.strip()
+    header = []
+    if task_title:
+        header.append(f"Task title: {task_title}")
+    header.append(f"TARGET ODOO VERSION: {odoo_version or 'unknown (assume 18.0)'}")
+    user_prompt = "\n".join(header) + f"\n\nSteps to reproduce:\n{steps_text.strip()}"
 
     provider = cfg["provider"]
     if provider == "openai":
