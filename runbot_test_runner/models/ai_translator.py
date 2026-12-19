@@ -1,0 +1,221 @@
+# -*- coding: utf-8 -*-
+"""Translate natural-language reproduction steps into validated Runbot JSON scenarios."""
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+
+from .scenario_engine import ScenarioError, validate_scenario
+
+AI_TIMEOUT = 60
+
+DEFAULT_MODELS = {
+    "openai": "gpt-4o-mini",
+    "openai_compatible": "gpt-4o-mini",
+    "gemini": "gemini-2.5-flash",
+    "anthropic": "claude-sonnet-4-20250514",
+}
+
+DEFAULT_ENDPOINTS = {
+    "openai": "https://api.openai.com/v1/chat/completions",
+    "openai_compatible": "https://api.openai.com/v1/chat/completions",
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+    "anthropic": "https://api.anthropic.com/v1/messages",
+}
+
+SYSTEM_PROMPT = """You convert human bug reproduction steps into an Odoo XML-RPC JSON test scenario.
+Return ONLY raw JSON (no markdown, no explanation).
+
+Schema:
+{
+  "steps": [
+    {
+      "id": "unique_snake_case_id",
+      "type": "action",
+      "model": "odoo.model.name",
+      "method": "create",
+      "vals": { "field": "value" }
+    },
+    {
+      "id": "confirm_step",
+      "type": "action",
+      "model": "sale.order",
+      "method": "action_confirm",
+      "args": [[ "$ref:create_so.id" ]]
+    },
+    {
+      "id": "verify_step",
+      "type": "assert",
+      "model": "sale.order",
+      "method": "read",
+      "args": [[ "$ref:create_so.id" ], ["state", "amount_total"]],
+      "expect": "success",
+      "expect_result": { "state": "sale" }
+    }
+  ]
+}
+
+Rules:
+1. Every step must have "id", "model", "method", and "type" ("action" or "assert").
+2. For method "create", put record dictionary in "vals". For all other methods ("write", "search", "search_read", "read", "unlink", button methods like "action_confirm"), put positional args in "args" and optional keyword args in "kwargs".
+3. Note that Odoo record methods like write/action_confirm/read take a list of IDs as the first positional arg: e.g. "args": [["$ref:step_1.id"]].
+4. Use "$ref:<step_id>.id" for IDs returned by "create", "$ref:<step_id>.result" for other return values, or "$ref:<step_id>.result.0" / "$ref:<step_id>.result.0.id" when indexing lists/dicts from search or search_read.
+5. For "assert" steps:
+   - Set "expect": "error" if reproducing a crash/ValidationError/UserError, optionally with "expect_error_contains": "<short substring>".
+   - Set "expect": "success" if checking normal completion or wrong computed values, optionally with "expect_result": { ... } for dict subset matching or exact expected value.
+6. Include at least one "assert" step at the end representing the expected outcome or bug check."""
+
+
+class AITranslationError(Exception):
+    """Readable error when calling or parsing the external AI provider."""
+
+
+def _strip_code_fences(text):
+    cleaned = text.strip()
+    fence = re.match(r"^```(?:json)?\s*([\s\S]*?)\s*```$", cleaned, re.IGNORECASE)
+    if fence:
+        return fence.group(1).strip()
+    return cleaned
+
+
+def _http_post_json(url, headers, payload, timeout=AI_TIMEOUT):
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", **headers},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = ""
+        try:
+            body = exc.read().decode("utf-8", errors="replace")[:500]
+        except Exception:
+            pass
+        raise AITranslationError(f"AI provider HTTP {exc.code}: {body or exc.reason}") from exc
+    except Exception as exc:
+        raise AITranslationError(f"AI provider request failed: {exc}") from exc
+
+
+def _call_openai_family(endpoint, api_key, model, user_prompt, is_official_openai=True):
+    payload = {
+        "model": model,
+        "temperature": 0.1,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    if is_official_openai:
+        payload["response_format"] = {"type": "json_object"}
+    data = _http_post_json(endpoint, {"Authorization": f"Bearer {api_key}"}, payload)
+    choices = data.get("choices") or []
+    if not choices:
+        raise AITranslationError(f"AI provider returned no choices: {data}")
+    return choices[0].get("message", {}).get("content", "")
+
+
+def _call_gemini(endpoint, api_key, model, user_prompt):
+    url = endpoint.format(model=model)
+    sep = "&" if "?" in url else "?"
+    full_url = f"{url}{sep}key={api_key}"
+    payload = {
+        "system_instruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
+    }
+    data = _http_post_json(full_url, {}, payload)
+    candidates = data.get("candidates") or []
+    if not candidates:
+        raise AITranslationError(f"Gemini returned no candidates: {data}")
+    parts = candidates[0].get("content", {}).get("parts") or []
+    return "".join(p.get("text", "") for p in parts)
+
+
+def _call_anthropic(endpoint, api_key, model, user_prompt):
+    payload = {
+        "model": model,
+        "max_tokens": 2048,
+        "temperature": 0.1,
+        "system": SYSTEM_PROMPT,
+        "messages": [{"role": "user", "content": user_prompt}],
+    }
+    headers = {
+        "x-api-key": api_key,
+        "anthropic-version": "2023-06-01",
+    }
+    data = _http_post_json(endpoint, headers, payload)
+    blocks = data.get("content") or []
+    return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+
+
+def resolve_ai_config(env):
+    """Read AI configuration from ir.config_parameter with env var fallbacks."""
+    icp = env["ir.config_parameter"].sudo()
+    provider = (
+        icp.get_param("runbot_test_runner.ai_provider")
+        or os.environ.get("RUNBOT_AI_PROVIDER")
+        or "openai"
+    ).strip().lower()
+    if provider not in DEFAULT_MODELS:
+        raise AITranslationError(f"Unsupported AI provider '{provider}'.")
+
+    api_key = (
+        icp.get_param("runbot_test_runner.ai_api_key")
+        or os.environ.get("RUNBOT_AI_API_KEY")
+        or os.environ.get({"gemini": "GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}.get(provider, "OPENAI_API_KEY"))
+        or ""
+    ).strip()
+    if not api_key:
+        raise AITranslationError(
+            "AI API key is not configured. Set it once in Project → Configuration → Settings "
+            "(or env var RUNBOT_AI_API_KEY)."
+        )
+
+    model = (
+        icp.get_param("runbot_test_runner.ai_model")
+        or os.environ.get("RUNBOT_AI_MODEL")
+        or DEFAULT_MODELS[provider]
+    ).strip()
+    base_url = (
+        icp.get_param("runbot_test_runner.ai_base_url")
+        or os.environ.get("RUNBOT_AI_BASE_URL")
+        or DEFAULT_ENDPOINTS[provider]
+    ).strip()
+    return {
+        "provider": provider,
+        "api_key": api_key,
+        "model": model,
+        "base_url": base_url,
+    }
+
+
+def translate_steps_to_json(env, steps_text, task_title="", config_override=None):
+    """Convert plain-text reproduction steps into formatted, validated JSON string."""
+    if not steps_text or not steps_text.strip():
+        raise AITranslationError("Write the steps to reproduce first.")
+    cfg = config_override or resolve_ai_config(env)
+    user_prompt = f"Task title: {task_title}\n\nSteps to reproduce:\n{steps_text.strip()}" if task_title else steps_text.strip()
+
+    provider = cfg["provider"]
+    if provider == "openai":
+        raw = _call_openai_family(cfg["base_url"], cfg["api_key"], cfg["model"], user_prompt, is_official_openai=True)
+    elif provider == "openai_compatible":
+        raw = _call_openai_family(cfg["base_url"], cfg["api_key"], cfg["model"], user_prompt, is_official_openai=False)
+    elif provider == "gemini":
+        raw = _call_gemini(cfg["base_url"], cfg["api_key"], cfg["model"], user_prompt)
+    else:
+        raw = _call_anthropic(cfg["base_url"], cfg["api_key"], cfg["model"], user_prompt)
+
+    cleaned = _strip_code_fences(raw)
+    try:
+        parsed = validate_scenario(cleaned)
+    except (json.JSONDecodeError, ScenarioError) as exc:
+        raise AITranslationError(f"AI output was not a valid scenario JSON ({exc}): {cleaned[:300]}") from exc
+    return json.dumps(parsed, indent=2, ensure_ascii=False)

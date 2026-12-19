@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_runbot_target_list" model="ir.ui.view">
+        <field name="name">runbot.target.list</field>
+        <field name="model">runbot.target</field>
+        <field name="arch" type="xml">
+            <list string="Runbot Targets">
+                <field name="is_default"/>
+                <field name="name"/>
+                <field name="url"/>
+                <field name="db"/>
+                <field name="login"/>
+                <field name="allow_private_hosts"/>
+                <field name="last_test_status"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_runbot_target_form" model="ir.ui.view">
+        <field name="name">runbot.target.form</field>
+        <field name="model">runbot.target</field>
+        <field name="arch" type="xml">
+            <form string="Runbot Target">
+                <header>
+                    <button name="action_test_connection" type="object"
+                            string="Test Connection" class="oe_highlight" icon="fa-plug"/>
+                </header>
+                <sheet>
+                    <div class="oe_title">
+                        <h1><field name="name" placeholder="e.g. Personal Runbot"/></h1>
+                    </div>
+                    <group>
+                        <group string="Connection">
+                            <field name="url" placeholder="https://my-runbot.example.com"/>
+                            <field name="db" placeholder="odoo"/>
+                            <field name="login"/>
+                            <field name="api_key" password="True"/>
+                        </group>
+                        <group string="Options &amp; Status">
+                            <field name="is_default"/>
+                            <field name="allow_private_hosts"/>
+                            <field name="active"/>
+                            <field name="last_tested_at"/>
+                            <field name="last_test_status"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="action_runbot_target" model="ir.actions.act_window">
+        <field name="name">Runbot Targets</field>
+        <field name="res_model">runbot.target</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">
+                Create your personal Runbot target
+            </p>
+            <p>
+                Save the URL, database, login and API key once so tasks can test scenarios without re-entering credentials.
+            </p>
+        </field>
+    </record>
+
+    <menuitem id="menu_runbot_target"
+              name="Runbot Targets"
+              parent="project.menu_project_config"
+              action="action_runbot_target"
+              sequence="50"/>
+</odoo>

@@ -61,10 +61,31 @@ CONFEOF
 DEMO_FLAG="--without-demo=True"
 [ "${LOAD_DEMO:-false}" = "true" ] && DEMO_FLAG=""
 
-# ---- 3) Install apps + our addon (no-op if already installed) ----
-echo ">>> Installing project + runbot_test_runner..."
-odoo --config="$CONF" --stop-after-init -i project,runbot_test_runner $DEMO_FLAG \
-  || echo ">>> WARNING: module install step failed, starting Odoo anyway. Check the log above."
+# ---- 3) Install apps + our addon only if not already installed ----
+NEEDS_INSTALL=$(python3 - <<'PYEOF'
+import os, psycopg2
+try:
+    conn = psycopg2.connect(
+        host=os.environ["PGHOST"], port=os.environ.get("PGPORT", "5432"),
+        user="odoo", password=os.environ["ODOO_DB_PASSWORD"], dbname="odoo",
+    )
+    cur = conn.cursor()
+    cur.execute("SELECT state FROM ir_module_module WHERE name = 'runbot_test_runner'")
+    row = cur.fetchone()
+    conn.close()
+    print("0" if (row and row[0] == "installed") else "1")
+except Exception:
+    print("1")
+PYEOF
+)
+
+if [ "$NEEDS_INSTALL" = "1" ]; then
+  echo ">>> Installing project + runbot_test_runner..."
+  odoo --config="$CONF" --stop-after-init -i project,runbot_test_runner $DEMO_FLAG \
+    || echo ">>> WARNING: module install step failed, starting Odoo anyway. Check the log above."
+else
+  echo ">>> runbot_test_runner already installed; skipping init."
+fi
 
 # Optional: UPDATE_MODULES=runbot_test_runner for ONE deploy after pushing new addon code.
 if [ -n "$UPDATE_MODULES" ]; then
