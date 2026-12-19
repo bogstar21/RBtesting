@@ -17,6 +17,13 @@ class RemoteConnectionError(Exception):
     """Readable validation or connection guard error (e.g. SSRF block)."""
 
 
+def _fault_text(fault):
+    """Short reason from an XML-RPC Fault (last line of an Odoo traceback, or the message)."""
+    text = str(getattr(fault, "faultString", "") or fault).strip()
+    lines = [line for line in text.splitlines() if line.strip()]
+    return (lines[-1] if lines else text)[:300]
+
+
 def check_url_ssrf(url, allow_private=False):
     """Validate http(s) URL and block private/loopback IPs unless explicitly allowed."""
     parsed = urlparse(url)
@@ -135,10 +142,14 @@ class WebSessionClient:
             raise xmlrpc.client.Fault(err.get("code", 1), text)
         return data.get("result")
 
+    last_error = ""
+
     def authenticate(self, db, login, password):
+        self.last_error = ""
         try:
             res = self._post("/web/session/authenticate", {"db": db, "login": login, "password": password})
-        except xmlrpc.client.Fault:
+        except xmlrpc.client.Fault as fault:
+            self.last_error = _fault_text(fault)
             return False
         return (res or {}).get("uid") or False
 
@@ -159,6 +170,11 @@ def connect_and_authenticate(url, db, login, api_key, allow_private=False, timeo
     client = XmlRpcClient(clean_url, timeout=timeout)
     try:
         uid = client.authenticate(db, login, api_key)
+    except xmlrpc.client.Fault as fault:
+        raise RemoteConnectionError(
+            f"The remote Odoo rejected the login: {_fault_text(fault)} "
+            f"(check that Database='{db}' is the build's database name, Login and Password are correct)."
+        ) from fault
     except xmlrpc.client.ProtocolError as e:
         if e.errcode not in (403, 404, 405):
             raise
@@ -168,8 +184,12 @@ def connect_and_authenticate(url, db, login, api_key, allow_private=False, timeo
         uid = client.authenticate(db, login, api_key)
 
     if not uid:
+        reason = getattr(client, "last_error", "")
         raise RemoteConnectionError(
-            "Authentication failed (uid is False): check database, login and API key/password."
+            "Authentication failed"
+            + (f" ({reason})" if reason else " (uid is False)")
+            + f": check Database='{db}', Login='{login}' and the API key/password. "
+            "On a Runbot the database is the build name (e.g. 12345-18-0-all), login 'admin', password 'admin'."
         )
     if logline:
         logline(f"Authenticated via {client.name}, uid={uid}")
