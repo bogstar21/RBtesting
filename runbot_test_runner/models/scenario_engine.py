@@ -5,7 +5,7 @@ import re
 import time
 import xmlrpc.client
 
-# Whole-string reference: "$ref:step_id.id", "$ref:step_id.result", "$ref:step_id.result.0.id"
+# Whole-string reference; "$ref:step_id.id", "$ref:step_id.result", "$ref:step_id.result.0.id"
 REF_WHOLE_RE = re.compile(r"^\$ref:([A-Za-z0-9_\-]+)\.([A-Za-z0-9_.\-]+)$")
 # Inline string interpolation: "SO-${ref:step_id.id}"
 REF_INLINE_RE = re.compile(r"\$\{ref:([A-Za-z0-9_\-]+)\.([A-Za-z0-9_.\-]+)\}")
