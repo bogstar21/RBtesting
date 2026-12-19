@@ -23,7 +23,7 @@ from .scenario_engine import (
     validate_scenario,
 )
 
-SCENARIO_TIMEOUT = 240  #  safely below Odoo's 300s worker limit_time_real
+SCENARIO_TIMEOUT = 240  # stay safely below Odoo's 300s worker limit_time_real
 
 
 class ProjectTask(models.Model):
