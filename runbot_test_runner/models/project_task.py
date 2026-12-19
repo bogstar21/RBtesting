@@ -12,7 +12,7 @@ from markupsafe import Markup
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 
-from .ai_translator import AITranslationError, translate_steps_to_json
+from .ai_translator import AITranslationError, guess_odoo_version, translate_steps_to_json
 from .rpc_client import RemoteConnectionError, connect_and_authenticate
 from .scenario_engine import (
     MAX_TRACE_CHARS,
@@ -95,6 +95,12 @@ class ProjectTask(models.Model):
         label = target.name if (target and not task_sudo.runbot_url) else (url or "unconfigured")
         return label, url, db, login, key, allow_private
 
+    def _target_odoo_version(self):
+        """Best-effort Odoo version of the target (from the Runbot build name/URL), e.g. '18.0'."""
+        self.ensure_one()
+        _label, url, db, *_rest = self._resolve_target_credentials()
+        return guess_odoo_version(db, url)
+
     # ------------------------------------------------------------------
     # UI Actions
     # ------------------------------------------------------------------
@@ -103,7 +109,10 @@ class ProjectTask(models.Model):
             if not task.runbot_steps_text or not task.runbot_steps_text.strip():
                 raise UserError("Write 'Steps to Reproduce' first before generating JSON.")
             try:
-                generated = translate_steps_to_json(self.env, task.runbot_steps_text, task_title=task.name)
+                generated = translate_steps_to_json(
+                    self.env, task.runbot_steps_text, task_title=task.name,
+                    odoo_version=task._target_odoo_version(),
+                )
             except AITranslationError as exc:
                 raise UserError(str(exc)) from exc
             task.runbot_scenario_json = generated
@@ -194,11 +203,18 @@ class ProjectTask(models.Model):
 
         status, summary = "error", ""
         try:
+            label = self._resolve_target_credentials()[0]
+        except Exception:
+            pass
+        try:
             if use_ai:
                 if not (self.runbot_steps_text and self.runbot_steps_text.strip()):
                     raise ScenarioError("Write 'Steps to Reproduce' first.")
                 logline("Translating reproduction steps to scenario JSON via AI...")
-                generated = translate_steps_to_json(self.env, self.runbot_steps_text, task_title=self.name)
+                generated = translate_steps_to_json(
+                    self.env, self.runbot_steps_text, task_title=self.name,
+                    odoo_version=self._target_odoo_version(),
+                )
                 self.runbot_scenario_json = generated
                 logline("AI translation succeeded.")
 
