@@ -2,10 +2,12 @@
 """Pure scenario validation, $ref resolution, assertion checks, and text report formatting."""
 import json
 import re
+import secrets
+import string
 import time
 import xmlrpc.client
 
-# Whole-string reference; "$ref:step_id.id", "$ref:step_id.result", "$ref:step_id.result.0.id"
+# Whole-string reference: "$ref:step_id.id", "$ref:step_id.result", "$ref:step_id.result.0.id"
 REF_WHOLE_RE = re.compile(r"^\$ref:([A-Za-z0-9_\-]+)\.([A-Za-z0-9_.\-]+)$")
 # Inline string interpolation: "SO-${ref:step_id.id}"
 REF_INLINE_RE = re.compile(r"\$\{ref:([A-Za-z0-9_\-]+)\.([A-Za-z0-9_.\-]+)\}")
@@ -15,6 +17,17 @@ MAX_TRACE_CHARS = 6000
 
 class ScenarioError(Exception):
     """Readable, expected scenario validation or reference error."""
+
+
+# Built-in reference "run": a short random token, identical for every step of ONE run.
+# Use it as "${ref:run.id}" to keep unique-constrained values (warehouse codes, names,
+# internal references) from colliding with data left on the remote DB by earlier runs.
+RUN_REF = "run"
+
+
+def new_run_token():
+    alphabet = string.ascii_uppercase + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(4))
 
 
 def short_repr(obj, limit=300):
@@ -110,11 +123,13 @@ def validate_scenario(raw_or_dict):
     if not isinstance(steps, list) or not steps:
         raise ScenarioError('JSON must be an object with a non-empty "steps" list.')
 
-    known_ids = set()
+    known_ids = {RUN_REF}
     for index, step in enumerate(steps, start=1):
         if not isinstance(step, dict):
             raise ScenarioError(f"Step #{index} must be a JSON object.")
         step_id = step.get("id") or f"step_{index}"
+        if step_id == RUN_REF:
+            raise ScenarioError(f"Step id '{RUN_REF}' is reserved (it holds the per-run unique token).")
         step_type = step.get("type", "action")
         if step_type not in ("action", "assert"):
             raise ScenarioError(f"Step '{step_id}': unknown type '{step_type}'.")
@@ -217,7 +232,9 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
     Returns (status, summary, step_outcomes).
     """
     steps = scenario["steps"]
-    refs = {}
+    run_token = new_run_token()
+    refs = {RUN_REF: {"id": run_token, "result": run_token}}
+    logline(f"Run token: {run_token} (available as ${{ref:run.id}} for unique names/codes)")
     step_outcomes = []
     assert_total = 0
     assert_passed = 0
