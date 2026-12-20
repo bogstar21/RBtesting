@@ -31,39 +31,31 @@ class ProjectTask(models.Model):
 
     runbot_target_id = fields.Many2one(
         "runbot.target",
-        string="Runbot Target",
-        help="Reusable target preset. Leave empty to use the default Runbot Target.",
+        string="Test environment",
+        help="The Odoo instance (e.g. a Runbot build) where the test runs. "
+             "Leave empty to use the default one. Manage them in Project > Configuration > Test Environments.",
     )
-    runbot_url = fields.Char(
-        string="Override URL",
-        help="Optional override, e.g. https://12345-18-0-all.runbot.odoo.com",
-    )
-    runbot_db = fields.Char(string="Override Database")
-    runbot_login = fields.Char(string="Override Login")
-    runbot_api_key = fields.Char(
-        string="Override API Key / Password",
-        copy=False,
-        groups="project.group_project_manager",
-    )
-
     runbot_steps_text = fields.Text(
-        string="Steps to Reproduce",
-        help="Write plain-text reproduction steps. AI converts them into a Runbot JSON scenario and runs it.",
+        string="Steps to reproduce",
+        help="Describe in plain words what to do and what you expect. The AI turns it into a test.",
     )
-    runbot_scenario_json = fields.Text(string="Scenario (JSON)")
+    runbot_scenario_json = fields.Text(
+        string="Test scenario (JSON)",
+        help="The test as a list of steps. Written by the AI; consultants can edit it.",
+    )
     runbot_test_status = fields.Selection(
         [
-            ("draft", "Draft"),
-            ("passed", "Passed"),
-            ("bug_confirmed", "Bug Confirmed"),
-            ("error", "Execution Error"),
+            ("draft", "Not run yet"),
+            ("passed", "Works as expected"),
+            ("bug_confirmed", "Bug reproduced"),
+            ("error", "Test couldn't run"),
         ],
-        string="Runbot Test Status",
+        string="Outcome",
         default="draft",
         copy=False,
     )
-    runbot_result_text = fields.Text(string="Test Results", readonly=True, copy=False)
-    runbot_execution_log = fields.Text(string="Execution Log", readonly=True, copy=False)
+    runbot_result_text = fields.Text(string="Result", readonly=True, copy=False)
+    runbot_execution_log = fields.Text(string="Technical log", readonly=True, copy=False)
 
     @api.model
     def default_get(self, fields_list):
@@ -78,21 +70,21 @@ class ProjectTask(models.Model):
     # Target resolution
     # ------------------------------------------------------------------
     def _resolve_target_credentials(self):
-        """Return (label, url, db, login, api_key, allow_private) using task -> preset -> env."""
+        """Return (label, url, db, login, api_key, allow_private) from the test environment (or env vars)."""
         self.ensure_one()
         task_sudo = self.sudo()
         target = task_sudo.runbot_target_id or self.env["runbot.target"].sudo().get_default_target()
 
-        url = (task_sudo.runbot_url or (target.url if target else "") or os.environ.get("RUNBOT_URL") or "").strip().rstrip("/")
-        db = (task_sudo.runbot_db or (target.db if target else "") or os.environ.get("RUNBOT_DB") or "").strip()
-        login = (task_sudo.runbot_login or (target.login if target else "") or os.environ.get("RUNBOT_LOGIN") or "admin").strip()
-        key = task_sudo.runbot_api_key or (target.api_key if target else "") or os.environ.get("RUNBOT_API_KEY") or ""
+        url = ((target.url if target else "") or os.environ.get("RUNBOT_URL") or "").strip().rstrip("/")
+        db = ((target.db if target else "") or os.environ.get("RUNBOT_DB") or "").strip()
+        login = ((target.login if target else "") or os.environ.get("RUNBOT_LOGIN") or "admin").strip()
+        key = (target.api_key if target else "") or os.environ.get("RUNBOT_API_KEY") or ""
 
         allow_global = self.env["ir.config_parameter"].sudo().get_param(
             "runbot_test_runner.allow_private_hosts"
         ) in ("1", "True", "true")
         allow_private = bool((target and target.allow_private_hosts) or allow_global)
-        label = target.name if (target and not task_sudo.runbot_url) else (url or "unconfigured")
+        label = target.name if target else (url or "unconfigured")
         return label, url, db, login, key, allow_private
 
     def _target_odoo_version(self):
@@ -107,7 +99,7 @@ class ProjectTask(models.Model):
     def action_generate_scenario_json(self):
         for task in self:
             if not task.runbot_steps_text or not task.runbot_steps_text.strip():
-                raise UserError("Write 'Steps to Reproduce' first before generating JSON.")
+                raise UserError("Describe the steps first (section 2) before generating the test.")
             try:
                 generated = translate_steps_to_json(
                     self.env, task.runbot_steps_text, task_title=task.name,
@@ -120,8 +112,8 @@ class ProjectTask(models.Model):
             "type": "ir.actions.client",
             "tag": "display_notification",
             "params": {
-                "title": "Scenario JSON generated",
-                "message": "Converted steps to Runbot JSON. Review or click 'Run JSON on Runbot'.",
+                "title": "Test created",
+                "message": "The AI wrote the test. You can review it in the 'Test details' tab or run it again.",
                 "type": "success",
             },
         }
@@ -145,8 +137,8 @@ class ProjectTask(models.Model):
                 "type": "ir.actions.client",
                 "tag": "display_notification",
                 "params": {
-                    "title": "Scenario JSON is valid",
-                    "message": f"Validated {count} step(s) and all $ref references.",
+                    "title": "Scenario looks valid",
+                    "message": f"Checked {count} step(s): structure and references are fine.",
                     "type": "success",
                 },
             }
@@ -155,7 +147,7 @@ class ProjectTask(models.Model):
                 "type": "ir.actions.client",
                 "tag": "display_notification",
                 "params": {
-                    "title": "Invalid Scenario JSON",
+                    "title": "Scenario has a problem",
                     "message": str(exc),
                     "type": "danger",
                     "sticky": True,
@@ -168,10 +160,10 @@ class ProjectTask(models.Model):
         try:
             if not (url and db and login and key):
                 raise RemoteConnectionError(
-                    "Select a default Runbot Target (or fill Override URL, Database, Login and API Key)."
+                    "No test environment selected. Create one in Project > Configuration > Test Environments."
                 )
             client, uid = connect_and_authenticate(url, db, login, key, allow_private=allow_private, timeout=20)
-            msg = f"Connected to {label} ({url}, db={db}) via {client.name}, uid={uid}."
+            msg = f"Connection OK: logged in to {label} (database {db})."
             notif_type = "success"
         except Exception as exc:
             msg = str(exc)
@@ -180,7 +172,7 @@ class ProjectTask(models.Model):
             "type": "ir.actions.client",
             "tag": "display_notification",
             "params": {
-                "title": "Runbot Connection Test",
+                "title": "Connection check",
                 "message": msg,
                 "type": notif_type,
                 "sticky": notif_type == "danger",
@@ -209,7 +201,7 @@ class ProjectTask(models.Model):
         try:
             if use_ai:
                 if not (self.runbot_steps_text and self.runbot_steps_text.strip()):
-                    raise ScenarioError("Write 'Steps to Reproduce' first.")
+                    raise ScenarioError("Describe the steps first (section 2), then click Reproduce with AI.")
                 logline("Translating reproduction steps to scenario JSON via AI...")
                 generated = translate_steps_to_json(
                     self.env, self.runbot_steps_text, task_title=self.name,
@@ -235,7 +227,8 @@ class ProjectTask(models.Model):
             logline(f"ERROR - {summary}")
             logline(str(exc.faultString)[:MAX_TRACE_CHARS])
         except xmlrpc.client.ProtocolError as exc:
-            summary = f"HTTP error {exc.errcode} {exc.errmsg} (check the Runbot URL / is the build still alive?)"
+            summary = (f"The test environment answered with an error (HTTP {exc.errcode} {exc.errmsg}). "
+                       "Check its address in Test Environments, and that the Runbot build still exists (old builds are deleted).")
             logline(f"ERROR - {summary}")
             try:
                 hdrs = {k.lower(): v for k, v in exc.headers.items()}
@@ -246,7 +239,7 @@ class ProjectTask(models.Model):
                 pass
         except (socket.timeout, TimeoutError) as exc:
             summary = str(exc) if "budget" in str(exc) else (
-                "Connection timed out (Runbot may be sleeping or a step is too slow)."
+                "The test environment did not answer in time (it may be asleep, or a step is too slow)."
             )
             logline(f"ERROR - {summary}")
         except OSError as exc:
@@ -268,7 +261,7 @@ class ProjectTask(models.Model):
         })
         selection_label = dict(self._fields["runbot_test_status"].selection)[status]
         self.message_post(
-            body=Markup("<b>Runbot test: %s</b> (%s)<br/>%s") % (selection_label, label, summary),
+            body=Markup("<b>Bug reproduction: %s</b> (test environment: %s)<br/>%s") % (selection_label, label, summary),
         )
 
     def _execute_scenario(self, logline, deadline=None, client_override=None):
@@ -276,8 +269,8 @@ class ProjectTask(models.Model):
         label, url, db, login, key, allow_private = self._resolve_target_credentials()
         if not (url and db and login and key):
             raise RemoteConnectionError(
-                "Configure a default Runbot Target in Project → Configuration → Runbot Targets "
-                "(or fill Override URL, Database, Login and API Key)."
+                "No test environment selected. Create one in Project > Configuration > Test Environments "
+                "(tick 'Use by default') or pick one in section 1."
             )
         scenario = validate_scenario(self.runbot_scenario_json or "")
 

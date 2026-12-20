@@ -146,7 +146,7 @@ class TestRunbotRunner(TransactionCase):
         })
         task._run_task(use_ai=False, client_override=_StubClient(handler))
         self.assertEqual(task.runbot_test_status, "passed")
-        self.assertIn("STATUS: PASSED", task.runbot_result_text)
+        self.assertIn("RESULT: Works as expected", task.runbot_result_text)
         self.assertIn("[PASS] check", task.runbot_result_text)
 
         # Value mismatch -> error
@@ -157,7 +157,7 @@ class TestRunbotRunner(TransactionCase):
         })
         task._run_task(use_ai=False, client_override=_StubClient(handler))
         self.assertEqual(task.runbot_test_status, "error")
-        self.assertIn("STATUS: FAILED / ERROR", task.runbot_result_text)
+        self.assertIn("RESULT: Test couldn't run", task.runbot_result_text)
 
     def test_execute_bug_confirmed_with_error_substring(self):
         def handler(model, method, args, kwargs):
@@ -177,7 +177,7 @@ class TestRunbotRunner(TransactionCase):
         })
         task._run_task(use_ai=False, client_override=_StubClient(handler))
         self.assertEqual(task.runbot_test_status, "bug_confirmed")
-        self.assertIn("STATUS: BUG CONFIRMED", task.runbot_result_text)
+        self.assertIn("RESULT: Bug reproduced", task.runbot_result_text)
 
         # Wrong error message must NOT falsely confirm the bug
         task.runbot_scenario_json = json.dumps({
@@ -223,7 +223,7 @@ class TestRunbotRunner(TransactionCase):
 
         self.assertEqual(task.runbot_test_status, "passed")
         self.assertIn("AI Co", task.runbot_scenario_json)
-        self.assertIn("STATUS: PASSED", task.runbot_result_text)
+        self.assertIn("RESULT: Works as expected", task.runbot_result_text)
         self.assertIn("1. [OK] p1 (res.partner.create)", task.runbot_result_text)
         self.assertIn("2. [PASS] check (res.partner.read)", task.runbot_result_text)
 
@@ -231,3 +231,13 @@ class TestRunbotRunner(TransactionCase):
         with patch("odoo.addons.runbot_test_runner.models.ai_translator._http_post_json", return_value={"choices": [{"message": {"content": "not json"}}]}):
             with self.assertRaises(AITranslationError):
                 translate_steps_to_json(self.env, "do something")
+
+    def test_target_url_is_cleaned(self):
+        t = self.env["runbot.target"].create({
+            "name": "Pasted from browser",
+            "url": "123-18-0-all.runbot237.odoo.com/odoo/discuss",
+            "db": "123-18-0-all",
+            "login": "admin",
+            "api_key": "admin",
+        })
+        self.assertEqual(t.url, "https://123-18-0-all.runbot237.odoo.com")

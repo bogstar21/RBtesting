@@ -60,6 +60,12 @@ def _lookup_ref(step_id, path_str, refs, raw_token):
     cur = refs[step_id][root_key]
     for seg in parts[1:]:
         if isinstance(cur, list):
+            if not cur and seg.isdigit():
+                raise ScenarioError(
+                    f"Step '{step_id}' returned no records (empty list), so '{raw_token}' cannot be used. "
+                    "Its search matched nothing: check the search domain (a value that doesn't exist yet, "
+                    "or a search that runs before the record is created)."
+                )
             try:
                 idx = int(seg)
                 cur = cur[idx]
@@ -205,15 +211,15 @@ def check_expect_result(actual, expected):
 def format_result_text(status, summary, target_label, duration_s, step_outcomes):
     """Build a clean, human-readable plain-text test report for runbot_result_text."""
     status_labels = {
-        "draft": "DRAFT (no assertions)",
-        "passed": "PASSED",
-        "bug_confirmed": "BUG CONFIRMED",
-        "error": "FAILED / ERROR",
+        "draft": "Not run yet",
+        "passed": "Works as expected (no bug found)",
+        "bug_confirmed": "Bug reproduced",
+        "error": "Test couldn't run",
     }
     lines = [
-        f"STATUS: {status_labels.get(status, status.upper())}",
-        f"TARGET: {target_label}",
-        f"DURATION: {duration_s:.1f}s",
+        f"RESULT: {status_labels.get(status, status)}",
+        f"TEST ENVIRONMENT: {target_label}",
+        f"TIME: {duration_s:.1f}s",
         f"SUMMARY: {summary}",
         "",
         "STEPS:",
@@ -254,11 +260,16 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
         step_type = step.get("type", "action")
         model, method = step["model"], step["method"]
 
-        if method == "create":
-            args = [resolve_refs(step.get("vals", {}), refs)]
-        else:
-            args = resolve_refs(step.get("args", []), refs)
-        kwargs = resolve_refs(step.get("kwargs", {}), refs)
+        try:
+            if method == "create":
+                args = [resolve_refs(step.get("vals", {}), refs)]
+            else:
+                args = resolve_refs(step.get("args", []), refs)
+            kwargs = resolve_refs(step.get("kwargs", {}), refs)
+        except ScenarioError as exc:
+            logline(f"#{index} [{step_type}] {step_id}: {model}.{method} -> ERROR - {exc}")
+            step_outcomes.append(f"{index}. [FAIL] {step_id} ({model}.{method}) - {exc}")
+            return "error", f"Step '{step_id}' could not run: {exc}", step_outcomes
 
         logline(f"#{index} [{step_type}] {step_id}: {model}.{method} args={short_repr(args)} kwargs={short_repr(kwargs)}")
         t0 = time.time()
@@ -323,7 +334,7 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
         last_detail = detail
         if expect == "error":
             assert_bugs += 1
-            step_outcomes.append(f"{index}. [BUG CONFIRMED] {step_id} ({model}.{method}) -> {detail}")
+            step_outcomes.append(f"{index}. [BUG REPRODUCED] {step_id} ({model}.{method}) -> {detail}")
         else:
             assert_passed += 1
             step_outcomes.append(f"{index}. [PASS] {step_id} ({model}.{method}) -> {detail}")
@@ -336,7 +347,7 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
         return "draft", summary, step_outcomes
     if assert_bugs > 0:
         summary = (
-            f"Bug confirmed ({assert_bugs}/{assert_total} assertions reproduced expected error; "
+            f"Bug reproduced ({assert_bugs}/{assert_total} assertions reproduced expected error; "
             f"{assert_passed} passed). Last: {last_detail}"
         )
         return "bug_confirmed", summary, step_outcomes

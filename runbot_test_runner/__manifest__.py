@@ -1,7 +1,7 @@
 {
     "name": "Runbot Test Runner (Project Task)",
-    "summary": "Convert reproduction steps to JSON via AI and replay bug scenarios on Runbot",
-    "version": "1.1.0",  # Odoo prefixes the series (17.0 / 18.0 / 19.0) automatically
+    "summary": "Describe a bug in plain words; AI reproduces it on a test Odoo (e.g. Runbot) and reports the result",
+    "version": "1.2.0",  # Odoo prefixes the series (17.0 / 18.0 / 19.0) automatically
     "category": "Services/Project",
     "author": "Your Company",
     "license": "LGPL-3",

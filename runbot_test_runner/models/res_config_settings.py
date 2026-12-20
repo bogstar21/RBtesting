@@ -13,27 +13,27 @@ class ResConfigSettings(models.TransientModel):
             ("anthropic", "Anthropic Claude"),
             ("openai_compatible", "OpenAI-Compatible Endpoint"),
         ],
-        string="AI Provider",
+        string="AI service",
         default="openai",
         config_parameter="runbot_test_runner.ai_provider",
     )
     runbot_ai_api_key = fields.Char(
-        string="AI API Key",
+        string="API key",
         config_parameter="runbot_test_runner.ai_api_key",
         groups="project.group_project_manager",
     )
     runbot_ai_model = fields.Char(
-        string="AI Model",
+        string="Model",
         config_parameter="runbot_test_runner.ai_model",
         help="Optional. Leave blank to use provider default (gpt-4o-mini, gemini-2.5-flash, claude-sonnet-4-20250514).",
     )
     runbot_ai_base_url = fields.Char(
-        string="AI Endpoint URL",
+        string="Custom endpoint address",
         config_parameter="runbot_test_runner.ai_base_url",
         help="Optional custom endpoint (used for OpenAI-compatible servers like OpenRouter, Groq, or Ollama).",
     )
     runbot_allow_private_hosts = fields.Boolean(
-        string="Allow Private / Local Runbot Hosts",
+        string="Allow test environments on private networks",
         config_parameter="runbot_test_runner.allow_private_hosts",
-        help="Allow scenarios to connect to localhost / private network Odoo servers.",
+        help="Advanced: lets tests connect to localhost or internal servers. Leave off for Runbot.",
     )
