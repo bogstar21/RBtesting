@@ -1,11 +1,21 @@
 # -*- coding: utf-8 -*-
 """Reusable target Odoo/Runbot presets so credentials don't need to be re-entered per task."""
+import logging
 import re
+import urllib.request
 from urllib.parse import urlparse
 
 from odoo import api, fields, models
 
 from .rpc_client import connect_and_authenticate
+
+_logger = logging.getLogger(__name__)
+
+RUNBOT_URL = "https://runbot.odoo.com"
+# Matches links like: https://136979578-18-0-all.runbot237.odoo.com
+BUILD_URL_RE = re.compile(
+    r"https?://(\d+-([a-zA-Z0-9\-]+?)-(all|base))\.runbot\d+\.odoo\.com"
+)
 
 
 def _clean_url(url):
@@ -19,12 +29,47 @@ def _clean_url(url):
     return f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else url
 
 
+def fetch_latest_runbot_builds(timeout=15):
+    """Scrape runbot.odoo.com and return the latest build per (version, edition)."""
+    req = urllib.request.Request(
+        RUNBOT_URL,
+        headers={"User-Agent": "Odoo-Runbot-Test-Runner/1.0"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        html = resp.read().decode("utf-8", errors="ignore")
+
+    latest = {}
+    for match in BUILD_URL_RE.finditer(html):
+        db_name, raw_ver, suffix = match.group(1), match.group(2), match.group(3)
+        full_url = _clean_url(match.group(0))
+        edition = "Enterprise" if suffix == "all" else "Community"
+        version = raw_ver.replace("-", ".")  # "18-0" -> "18.0", "saas-19-4" -> "saas.19.4"
+        key = (version, edition)
+        # First match on the page for a branch is the newest build (left-most column)
+        if key not in latest:
+            latest[key] = {
+                "name": f"Runbot {version} ({edition})",
+                "version": version,
+                "url": full_url,
+                "db": db_name,
+                "login": "admin",
+                "api_key": "admin",
+            }
+    return list(latest.values())
+
+
 class RunbotTarget(models.Model):
     _name = "runbot.target"
     _description = "Test Environment"
-    _order = "is_default desc, name, id"
+    _order = "is_default desc, version desc, name, id"
 
     name = fields.Char(string="Name", required=True, help="e.g. 'Odoo 18 Runbot'")
+    version = fields.Char(string="Version", help="e.g. 18.0, 19.0, saas.19.4")
+    auto_synced = fields.Boolean(
+        string="Auto-synced from Runbot",
+        default=False,
+        help="Automatically updated by the scheduled Runbot sync.",
+    )
     active = fields.Boolean(default=True)
     is_default = fields.Boolean(
         string="Use by default",
@@ -95,6 +140,60 @@ class RunbotTarget(models.Model):
     @api.model
     def get_default_target(self):
         return self.search([("is_default", "=", True)], limit=1) or self.search([], limit=1)
+
+    @api.model
+    def _cron_sync_from_runbot(self):
+        """Scheduled job: keep auto-synced Runbot targets pointing at fresh builds."""
+        try:
+            self.sudo()._sync_runbot_records()
+        except Exception as exc:
+            _logger.warning("Runbot auto-sync failed: %s", exc)
+
+    def _sync_runbot_records(self):
+        builds = fetch_latest_runbot_builds()
+        created = updated = 0
+        for b in builds:
+            existing = self.sudo().search([
+                ("auto_synced", "=", True),
+                ("name", "=", b["name"]),
+            ], limit=1)
+            vals = {
+                "name": b["name"],
+                "version": b["version"],
+                "url": b["url"],
+                "db": b["db"],
+                "login": b["login"],
+                "api_key": b["api_key"],
+                "auto_synced": True,
+                "active": True,
+            }
+            if existing:
+                existing.write(vals)
+                updated += 1
+            else:
+                self.sudo().create(vals)
+                created += 1
+        return created, updated
+
+    def action_sync_from_runbot(self):
+        """Manual button action to refresh Runbot builds immediately."""
+        try:
+            created, updated = self._sync_runbot_records()
+            msg = f"Synced Runbot builds: {created} created, {updated} updated."
+            notif_type = "success"
+        except Exception as exc:
+            msg = f"Runbot sync failed: {exc}"
+            notif_type = "danger"
+        return {
+            "type": "ir.actions.client",
+            "tag": "display_notification",
+            "params": {
+                "title": "Runbot Sync",
+                "message": msg,
+                "type": notif_type,
+                "sticky": notif_type == "danger",
+            },
+        }
 
     def action_test_connection(self):
         self.ensure_one()

@@ -11,6 +11,7 @@
         "views/runbot_target_views.xml",
         "views/res_config_settings_views.xml",
         "views/project_task_views.xml",
+        "data/ir_cron.xml",
     ],
     "installable": True,
     "application": False,

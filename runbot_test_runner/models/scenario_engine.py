@@ -59,6 +59,11 @@ def _lookup_ref(step_id, path_str, refs, raw_token):
         )
     cur = refs[step_id][root_key]
     for seg in parts[1:]:
+        # If a step (such as create) already returned a plain integer record id,
+        # unwrap redundant ".0", ".id", or ".result" segments instead of crashing.
+        if isinstance(cur, int) and not isinstance(cur, bool) and seg in ("0", "id", "result"):
+            continue
+
         if isinstance(cur, list):
             if not cur and seg.isdigit():
                 raise ScenarioError(
@@ -295,6 +300,17 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
         expect_error_contains = step.get("expect_error_contains")
         has_expect_result = "expect_result" in step
         expect_result = step.get("expect_result")
+
+        # Resolve $ref / ${ref:...} inside assertions before comparing
+        try:
+            if expect_error_contains is not None:
+                expect_error_contains = resolve_refs(expect_error_contains, refs)
+            if has_expect_result:
+                expect_result = resolve_refs(expect_result, refs)
+        except ScenarioError as exc:
+            logline(f"#{index} [{step_type}] {step_id}: assertion ref ERROR - {exc}")
+            step_outcomes.append(f"{index}. [FAIL] {step_id} ({model}.{method}) - {exc}")
+            return "error", f"Step '{step_id}' could not run: {exc}", step_outcomes
 
         fault_text_full = ""
         try:
