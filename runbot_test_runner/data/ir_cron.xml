@@ -1,12 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<odoo noupdate="1">
-    <record id="ir_cron_sync_runbot_targets" model="ir.cron">
-        <field name="name">Runbot Test Runner: Sync Latest Builds</field>
-        <field name="model_id" ref="model_runbot_target"/>
-        <field name="state">code</field>
-        <field name="code">model._cron_sync_from_runbot()</field>
-        <field name="interval_number">2</field>
-        <field name="interval_type">hours</field>
-        <field name="active" eval="True"/>
-    </record>
+<odoo>
+    <!-- Builds are refreshed only when a user clicks "Update builds from Runbot".
+         This removes the scheduled job from databases that already had it. Harmless if it never existed. -->
+    <delete model="ir.cron" id="ir_cron_sync_runbot_targets"/>
 </odoo>

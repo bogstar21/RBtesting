@@ -7,6 +7,7 @@ from odoo.tests.common import TransactionCase, tagged
 
 from ..models.ai_translator import AITranslationError, translate_steps_to_json
 from ..models.rpc_client import RemoteConnectionError, _SsrfSafeRedirectHandler, check_url_ssrf
+from ..models.runbot_target import parse_runbot_builds
 from ..models.scenario_engine import (
     ScenarioError,
     check_expect_result,
@@ -33,6 +34,23 @@ class _StubClient:
     def execute_kw(self, db, uid, password, model, method, args, kwargs):
         self.calls.append((model, method, args, kwargs))
         return self.handler(model, method, args, kwargs)
+
+
+def _bundle(name, *slots):
+    """One version row of the Runbot front page, using the same markup as the real page."""
+    return (f'<a href="/runbot/bundle/1?category=1" title="View Bundle {name}"><b>{name}</b></a>'
+            + "".join(slots))
+
+
+def _slot(label, build_id, dest, host, local_state="running", result="ok", dbs='["all", "base"]'):
+    dbs_attr = dbs.replace('"', "&#34;")
+    return (
+        f'<div class="slot_container"><a href="/runbot/batch/1/build/{build_id}" class="btn btn-default slot_name">'
+        f'<span>{label}</span></a>'
+        f'<build-options-dropdown data-id="{build_id}" data-global_result="{result}" '
+        f'data-local_state="{local_state}" data-databases="{dbs_attr}" data-dest="{dest}" '
+        f'data-host="{host}"></build-options-dropdown></div>'
+    )
 
 
 @tagged("post_install", "-at_install", "runbot_test_runner")
@@ -241,3 +259,51 @@ class TestRunbotRunner(TransactionCase):
             "api_key": "admin",
         })
         self.assertEqual(t.url, "https://123-18-0-all.runbot237.odoo.com")
+
+    # ------------------------------------------------------------------
+    # Update builds from Runbot (parser + sync)
+    # ------------------------------------------------------------------
+    def test_runbot_page_parser_picks_live_builds_only(self):
+        html = (
+            _bundle(
+                "18.0",
+                _slot("Community Run", 11, "111-18-0", "runbot1.odoo.com", local_state="done"),
+                _slot("Enterprise Run", 12, "112-18-0", "runbot2.odoo.com"),
+                _slot("Design-themes", 13, "113-18-0", "runbot3.odoo.com", dbs='["design-theme"]'),
+                _slot("Enterprise Run", 14, "114-18-0", "runbot4.odoo.com"),  # older batch: ignored
+                _slot("Community Run", 15, "115-18-0", "runbot5.odoo.com"),   # older batch but only live one
+            )
+            + _bundle("saas-19.4", _slot("Community Run", 21, "121-saas-19-4", "runbot6.odoo.com", result="ko"))
+            + _bundle("master", _slot("Community Run", 31, "131-master", "evil.example.com"))
+        )
+        builds = {b["name"]: b for b in parse_runbot_builds(html)}
+        self.assertEqual(set(builds), {"Runbot 18.0 (Enterprise)", "Runbot 18.0 (Community)"})
+        ent = builds["Runbot 18.0 (Enterprise)"]
+        self.assertEqual(ent["url"], "https://112-18-0-all.runbot2.odoo.com")
+        self.assertEqual(ent["db"], "112-18-0-all")
+        # the dead community build was skipped in favour of the next live one
+        self.assertEqual(builds["Runbot 18.0 (Community)"]["db"], "115-18-0-all")
+
+    def test_runbot_sync_keeps_credentials_and_archives_expired(self):
+        Target = self.env["runbot.target"]
+        fake = [{"name": "Runbot 18.0 (Enterprise)", "version": "18.0", "edition": "Enterprise",
+                 "url": "https://1-18-0-all.runbot1.odoo.com", "db": "1-18-0-all",
+                 "login": "admin", "api_key": "admin", "sequence": 0}]
+        path = "odoo.addons.runbot_test_runner.models.runbot_target.fetch_runbot_builds"
+        with patch(path, return_value=fake):
+            first = Target._sync_runbot_records()
+            self.assertEqual((first["created"], first["updated"]), (1, 0))
+            rec = Target.search([("name", "=", "Runbot 18.0 (Enterprise)")])
+            rec.sudo().api_key = "changed-by-admin"
+            fake[0]["url"] = "https://2-18-0-all.runbot2.odoo.com"
+            fake[0]["db"] = "2-18-0-all"
+            second = Target._sync_runbot_records()
+        self.assertEqual((second["created"], second["updated"]), (0, 1))
+        self.assertEqual(rec.url, "https://2-18-0-all.runbot2.odoo.com")
+        self.assertEqual(rec.sudo().api_key, "changed-by-admin")
+        # a build that disappears from Runbot gets archived (the default environment never is)
+        with patch(path, return_value=[dict(fake[0], name="Runbot 19.0 (Enterprise)", version="19.0")]):
+            third = Target._sync_runbot_records()
+        self.assertEqual(third["archived"], 1)
+        self.assertFalse(rec.active)
+        self.assertTrue(self.target.active)

@@ -154,6 +154,12 @@ class ProjectTask(models.Model):
                 },
             }
 
+    def action_sync_runbot_targets(self):
+        """Refresh the live Runbot builds (one request to runbot.odoo.com), then reload the form."""
+        result = self.env["runbot.target"].action_sync_from_runbot()
+        result["params"]["next"] = {"type": "ir.actions.client", "tag": "reload"}
+        return result
+
     def action_test_runbot_connection(self):
         self.ensure_one()
         label, url, db, login, key, allow_private = self._resolve_target_credentials()
@@ -228,7 +234,8 @@ class ProjectTask(models.Model):
             logline(str(exc.faultString)[:MAX_TRACE_CHARS])
         except xmlrpc.client.ProtocolError as exc:
             summary = (f"The test environment answered with an error (HTTP {exc.errcode} {exc.errmsg}). "
-                       "Check its address in Test Environments, and that the Runbot build still exists (old builds are deleted).")
+                       "If this is a Runbot build it has probably expired (they are deleted after a while): "
+                       "click 'Update builds from Runbot' in section 1 and run the test again.")
             logline(f"ERROR - {summary}")
             try:
                 hdrs = {k.lower(): v for k, v in exc.headers.items()}

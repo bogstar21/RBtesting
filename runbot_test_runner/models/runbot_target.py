@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Reusable target Odoo/Runbot presets so credentials don't need to be re-entered per task."""
+"""Test environments (remote Odoo instances), plus a one-click refresh of live Runbot builds."""
+import json
 import logging
 import re
 import urllib.request
+from html.parser import HTMLParser
 from urllib.parse import urlparse
 
 from odoo import api, fields, models
@@ -11,11 +13,13 @@ from .rpc_client import connect_and_authenticate
 
 _logger = logging.getLogger(__name__)
 
-RUNBOT_URL = "https://runbot.odoo.com"
-# Matches links like: https://136979578-18-0-all.runbot237.odoo.com
-BUILD_URL_RE = re.compile(
-    r"https?://(\d+-([a-zA-Z0-9\-]+?)-(all|base))\.runbot\d+\.odoo\.com"
+# The public Runbot front page (server-rendered, no login). The second URL is a fallback.
+RUNBOT_PAGE_URLS = (
+    "https://runbot.odoo.com/runbot/r-d-1?category=1&filter_mode=sticky",
+    "https://runbot.odoo.com/",
 )
+MAX_PAGE_BYTES = 8 * 1024 * 1024
+USER_AGENT = "Mozilla/5.0 (compatible; OdooRunbotTestRunner/1.0)"
 
 
 def _clean_url(url):
@@ -29,46 +33,143 @@ def _clean_url(url):
     return f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else url
 
 
-def fetch_latest_runbot_builds(timeout=15):
-    """Scrape runbot.odoo.com and return the latest build per (version, edition)."""
-    req = urllib.request.Request(
-        RUNBOT_URL,
-        headers={"User-Agent": "Odoo-Runbot-Test-Runner/1.0"},
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        html = resp.read().decode("utf-8", errors="ignore")
+# ----------------------------------------------------------------------------------------
+# Reading the Runbot front page
+# ----------------------------------------------------------------------------------------
+class _RunbotPageParser(HTMLParser):
+    """Collects, per version row ("bundle"), the build buttons shown on the Runbot front page.
 
-    latest = {}
-    for match in BUILD_URL_RE.finditer(html):
-        db_name, raw_ver, suffix = match.group(1), match.group(2), match.group(3)
-        full_url = _clean_url(match.group(0))
-        edition = "Enterprise" if suffix == "all" else "Community"
-        version = raw_ver.replace("-", ".")  # "18-0" -> "18.0", "saas-19-4" -> "saas.19.4"
-        key = (version, edition)
-        # First match on the page for a branch is the newest build (left-most column)
-        if key not in latest:
-            latest[key] = {
-                "name": f"Runbot {version} ({edition})",
-                "version": version,
-                "url": full_url,
-                "db": db_name,
+    Each button is a <build-options-dropdown data-...> element carrying the build's state, the
+    databases it has ("all", "base"), its name (data-dest) and its host (data-host). The button's
+    label ("Community Run" / "Enterprise Run") sits in the <a class="slot_name"> just before it.
+    """
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.bundles = []
+        self._current = None
+        self._in_slot = False
+        self._slot_text = []
+        self._slot_name = ""
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "a":
+            href = a.get("href") or ""
+            title = a.get("title") or ""
+            if href.startswith("/runbot/bundle/") and title.startswith("View Bundle "):
+                self._current = {"name": title[len("View Bundle "):].strip(), "builds": []}
+                self.bundles.append(self._current)
+            elif "slot_name" in (a.get("class") or "").split():
+                self._in_slot = True
+                self._slot_text = []
+        elif tag == "build-options-dropdown" and self._current is not None:
+            self._current["builds"].append({
+                "slot": self._slot_name,
+                "global_result": a.get("data-global_result"),
+                "local_state": a.get("data-local_state"),
+                "databases": a.get("data-databases"),
+                "dest": a.get("data-dest"),
+                "host": a.get("data-host"),
+            })
+
+    def handle_data(self, data):
+        if self._in_slot:
+            self._slot_text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._in_slot:
+            self._slot_name = " ".join("".join(self._slot_text).split())
+            self._in_slot = False
+
+
+def _edition_of(slot_name):
+    slot = (slot_name or "").lower()
+    if slot.startswith("enterprise"):
+        return "Enterprise"
+    if slot.startswith("community"):
+        return "Community"
+    return None
+
+
+def parse_runbot_builds(html):
+    """Return the newest live, usable build per (version, edition) found in the page.
+
+    Usable = the Odoo instance is still running (local_state), tests did not fail
+    (global_result ok) and the "all" database exists (all modules installed).
+    Batches are listed newest first, so the first match per version/edition wins.
+    """
+    parser = _RunbotPageParser()
+    parser.feed(html)
+    parser.close()
+    result = []
+    for position, bundle in enumerate(parser.bundles):
+        taken = set()
+        for build in bundle["builds"]:
+            edition = _edition_of(build["slot"])
+            if not edition or edition in taken:
+                continue
+            if build["local_state"] != "running" or build["global_result"] != "ok":
+                continue
+            try:
+                databases = json.loads(build["databases"] or "[]")
+            except ValueError:
+                continue
+            if "all" not in databases:
+                continue
+            dest, host = build["dest"] or "", build["host"] or ""
+            # Strict shape checks: this text ends up in a URL our server will call.
+            if not re.fullmatch(r"\d+-[\w.\-]+", dest) or not re.fullmatch(r"runbot\d+\.odoo\.com", host):
+                continue
+            taken.add(edition)
+            result.append({
+                "name": f"Runbot {bundle['name']} ({edition})",
+                "version": bundle["name"],
+                "edition": edition,
+                "url": f"https://{dest}-all.{host}",
+                "db": f"{dest}-all",
                 "login": "admin",
                 "api_key": "admin",
-            }
-    return list(latest.values())
+                "sequence": position * 10 + (0 if edition == "Enterprise" else 1),
+            })
+    return result
 
 
+def fetch_runbot_builds(timeout=20):
+    """Download the Runbot front page once and parse it. Raises on network errors."""
+    last_error = None
+    for url in RUNBOT_PAGE_URLS:
+        request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html"})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                html = response.read(MAX_PAGE_BYTES).decode("utf-8", errors="ignore")
+        except Exception as exc:  # try the next URL
+            last_error = exc
+            continue
+        builds = parse_runbot_builds(html)
+        if builds:
+            return builds
+    if last_error:
+        raise last_error
+    return []
+
+
+# ----------------------------------------------------------------------------------------
+# Model
+# ----------------------------------------------------------------------------------------
 class RunbotTarget(models.Model):
     _name = "runbot.target"
     _description = "Test Environment"
-    _order = "is_default desc, version desc, name, id"
+    _order = "is_default desc, sequence, name, id"
 
     name = fields.Char(string="Name", required=True, help="e.g. 'Odoo 18 Runbot'")
-    version = fields.Char(string="Version", help="e.g. 18.0, 19.0, saas.19.4")
+    sequence = fields.Integer(default=100)
+    version = fields.Char(string="Version", help="e.g. 18.0, 19.0, saas-19.4, master")
     auto_synced = fields.Boolean(
-        string="Auto-synced from Runbot",
+        string="From Runbot",
         default=False,
-        help="Automatically updated by the scheduled Runbot sync.",
+        readonly=True,
+        help="Created by 'Update builds from Runbot'. Its address is refreshed every time you click that button.",
     )
     active = fields.Boolean(default=True)
     is_default = fields.Boolean(
@@ -141,57 +242,72 @@ class RunbotTarget(models.Model):
     def get_default_target(self):
         return self.search([("is_default", "=", True)], limit=1) or self.search([], limit=1)
 
+    # ------------------------------------------------------------------
+    # Update builds from Runbot (only when a user clicks; never scheduled)
+    # ------------------------------------------------------------------
     @api.model
-    def _cron_sync_from_runbot(self):
-        """Scheduled job: keep auto-synced Runbot targets pointing at fresh builds."""
-        try:
-            self.sudo()._sync_runbot_records()
-        except Exception as exc:
-            _logger.warning("Runbot auto-sync failed: %s", exc)
-
     def _sync_runbot_records(self):
-        builds = fetch_latest_runbot_builds()
-        created = updated = 0
-        for b in builds:
-            existing = self.sudo().search([
-                ("auto_synced", "=", True),
-                ("name", "=", b["name"]),
-            ], limit=1)
-            vals = {
-                "name": b["name"],
-                "version": b["version"],
-                "url": b["url"],
-                "db": b["db"],
-                "login": b["login"],
-                "api_key": b["api_key"],
-                "auto_synced": True,
-                "active": True,
-            }
+        """Create or refresh one environment per live (version, edition). Returns a summary dict."""
+        builds = fetch_runbot_builds()
+        targets = self.sudo().with_context(active_test=False)
+        created = updated = archived = 0
+        seen = set()
+        for build in builds:
+            seen.add(build["name"])
+            existing = targets.search(
+                [("auto_synced", "=", True), ("name", "=", build["name"])], limit=1)
             if existing:
-                existing.write(vals)
+                # Only refresh where the build lives. Keep any password an admin changed,
+                # and leave environments they archived alone.
+                existing.write({
+                    "version": build["version"], "url": build["url"],
+                    "db": build["db"], "sequence": build["sequence"],
+                })
                 updated += 1
             else:
-                self.sudo().create(vals)
+                targets.create({
+                    "name": build["name"], "version": build["version"], "url": build["url"],
+                    "db": build["db"], "login": build["login"], "api_key": build["api_key"],
+                    "sequence": build["sequence"], "auto_synced": True,
+                })
                 created += 1
-        return created, updated
+        if builds:
+            # Builds that disappeared from Runbot are dead links: archive them (never the default).
+            stale = targets.search([
+                ("auto_synced", "=", True), ("active", "=", True),
+                ("is_default", "=", False), ("name", "not in", list(seen)),
+            ])
+            archived = len(stale)
+            stale.write({"active": False})
+        return {"found": len(builds), "created": created, "updated": updated, "archived": archived}
 
     def action_sync_from_runbot(self):
-        """Manual button action to refresh Runbot builds immediately."""
+        """Button: look at the Runbot front page once and refresh the live builds."""
         try:
-            created, updated = self._sync_runbot_records()
-            msg = f"Synced Runbot builds: {created} created, {updated} updated."
-            notif_type = "success"
+            result = self._sync_runbot_records()
+            if result["found"]:
+                msg = (f"Found {result['found']} live Runbot builds: {result['created']} new, "
+                       f"{result['updated']} refreshed")
+                if result["archived"]:
+                    msg += f", {result['archived']} expired archived"
+                msg += ". Use 'Check connection' to try one."
+                notif_type = "success"
+            else:
+                msg = ("No live builds found on the Runbot page. Its layout may have changed, "
+                       "or it is temporarily unreachable.")
+                notif_type = "warning"
         except Exception as exc:
-            msg = f"Runbot sync failed: {exc}"
+            _logger.warning("Runbot update failed: %s", exc)
+            msg = f"Could not read the Runbot page: {exc}"
             notif_type = "danger"
         return {
             "type": "ir.actions.client",
             "tag": "display_notification",
             "params": {
-                "title": "Runbot Sync",
+                "title": "Runbot builds",
                 "message": msg,
                 "type": notif_type,
-                "sticky": notif_type == "danger",
+                "sticky": notif_type != "success",
             },
         }
 

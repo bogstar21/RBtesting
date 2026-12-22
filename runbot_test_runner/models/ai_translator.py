@@ -68,9 +68,13 @@ Rules:
 7. The user message states the TARGET ODOO VERSION. Use only model/field names and selection values valid for THAT version. Important differences:
    - Odoo 17: product.template "type" is "consu" (goods, not tracked), "service", or "product" (storable).
    - Odoo 18 and 19: "type" is "consu" (goods), "service" or "combo". There is NO "product" value. A storable product is {"type": "consu", "is_storable": true}.
-   - Odoo 18 and 19 name list views <list>, and stock.move.line uses "quantity" (not "qty_done").
+   - Odoo 17, 18 and 19: stock.move and stock.move.line use "quantity" (the old "qty_done" and "quantity_done" no longer exist).
    If the version is unknown, prefer the Odoo 18 conventions.
 9. The remote database is REUSED across runs and already contains demo data (e.g. a warehouse with short name "WH"), so unique-constrained values must differ every run. Append the built-in run token "${ref:run.id}" (4 random letters/digits) to every value that must be unique: warehouse "code" (max 5 chars, so use e.g. "W${ref:run.id}"), warehouse/product/partner/location names, product "default_code", partner "ref". Example: {"name": "Test Co ${ref:run.id}"}. Never use "run" as a step id.
+10. Only public methods can be called over RPC: names starting with "_" (for example _create_invoices) fail. Use the public button or a wizard instead.
+11. Buttons that need a confirmation open a wizard and return an action instead of finishing. Pass context in "kwargs". For stock.picking "button_validate" use {"context": {"skip_immediate": true, "skip_backorder": true}}. For wizards, give {"active_model": "...", "active_ids": [...]} in the context, create the wizard record, then call its action method.
+12. Common buttons: sale.order "action_confirm"; purchase.order "button_confirm"; stock.picking "action_confirm" then "button_validate"; mrp.production "action_confirm" then "button_mark_done".
+13. Records that Odoo creates by itself (receipts from a purchase order, deliveries from a sale order, move lines, invoices) can only be found reliably through the parent record: "read" the parent's relational field (for example "picking_ids", "move_ids", "invoice_ids") instead of guessing a search domain. If a search is unavoidable, filter on "origin" equal to the parent's name read in an earlier step.
 8. Never hard-code database ids of existing records (companies, UoMs, picking types, locations, routes). Look them up first with a "search" step and use "$ref:<step_id>.result.0"."""
 
 

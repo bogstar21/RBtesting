@@ -39,6 +39,8 @@
                         <div colspan="2">
                             <button name="action_test_runbot_connection" type="object"
                                     string="Check connection" class="btn-link" icon="fa-plug"/>
+                            <button name="action_sync_runbot_targets" type="object"
+                                    string="Update builds from Runbot" class="btn-link" icon="fa-refresh"/>
                         </div>
                     </group>
 
