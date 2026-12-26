@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<odoo>
-    <!-- Builds are refreshed only when a user clicks "Update builds from Runbot".
-         This removes the scheduled job from databases that already had it. Harmless if it never existed. -->
-    <delete model="ir.cron" id="ir_cron_sync_runbot_targets"/>
-</odoo>

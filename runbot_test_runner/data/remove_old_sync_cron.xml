@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <delete model="ir.cron" id="ir_cron_sync_runbot_targets"/>
+</odoo>
