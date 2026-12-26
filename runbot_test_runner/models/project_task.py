@@ -8,6 +8,7 @@ import traceback
 import xmlrpc.client
 
 from markupsafe import Markup
+from psycopg2 import errors as pg_errors
 
 from odoo import api, fields, models
 from odoo.exceptions import UserError
@@ -200,25 +201,27 @@ class ProjectTask(models.Model):
             log.append(f"[{time.strftime('%H:%M:%S')}] {msg}")
 
         status, summary = "error", ""
+        generated = None
         try:
-            label = self._resolve_target_credentials()[0]
-        except Exception:
-            pass
-        try:
-            if use_ai:
-                if not (self.runbot_steps_text and self.runbot_steps_text.strip()):
-                    raise ScenarioError("Describe the steps first (section 2), then click Reproduce with AI.")
-                logline("Translating reproduction steps to scenario JSON via AI...")
-                generated = translate_steps_to_json(
-                    self.env, self.runbot_steps_text, task_title=self.name,
-                    odoo_version=self._target_odoo_version(),
-                )
-                self.runbot_scenario_json = generated
-                logline("AI translation succeeded.")
+            # Everything that can touch the database runs in a savepoint: if a SQL command fails,
+            # it is rolled back, so the result below can still be saved (a failed SQL command
+            # otherwise poisons the whole transaction: "current transaction is aborted").
+            with self.env.cr.savepoint():
+                label = self._resolve_target_credentials()[0]
+                if use_ai:
+                    if not (self.runbot_steps_text and self.runbot_steps_text.strip()):
+                        raise ScenarioError("Describe the steps first (section 2), then click Reproduce with AI.")
+                    logline("Translating reproduction steps to scenario JSON via AI...")
+                    generated = translate_steps_to_json(
+                        self.env, self.runbot_steps_text, task_title=self.name,
+                        odoo_version=self._target_odoo_version(),
+                    )
+                    self.runbot_scenario_json = generated
+                    logline("AI translation succeeded.")
 
-            label, status, summary, step_outcomes = self._execute_scenario(
-                logline, deadline=deadline, client_override=client_override,
-            )
+                label, status, summary, step_outcomes = self._execute_scenario(
+                    logline, deadline=deadline, client_override=client_override,
+                )
         except AITranslationError as exc:
             summary = f"AI translation error: {exc}"
             logline(f"ERROR - {summary}")
@@ -252,6 +255,12 @@ class ProjectTask(models.Model):
         except OSError as exc:
             summary = f"Connection problem: {exc}"
             logline(f"ERROR - {summary}")
+        except (pg_errors.UndefinedColumn, pg_errors.UndefinedTable) as exc:
+            logline(f"ERROR - database schema out of date: {exc}")
+            logline(traceback.format_exc()[:MAX_TRACE_CHARS])
+            summary = ("The database does not match the installed code (a column or table is missing). "
+                       "An administrator must upgrade the module: Apps > Runbot Test Runner > Upgrade "
+                       "(developer mode), or deploy once with UPDATE_MODULES=runbot_test_runner.")
         except Exception as exc:
             logline(f"ERROR - Unexpected error: {exc}")
             logline(traceback.format_exc()[:MAX_TRACE_CHARS])
@@ -261,11 +270,14 @@ class ProjectTask(models.Model):
         logline(f"Finished in {duration:.1f}s - status: {status}")
         result_text = format_result_text(status, summary, label, duration, step_outcomes)
 
-        self.write({
+        vals = {
             "runbot_test_status": status,
             "runbot_result_text": result_text,
             "runbot_execution_log": "\n".join(log),
-        })
+        }
+        if generated:  # keep the AI's scenario even when the run itself failed (it may have been rolled back)
+            vals["runbot_scenario_json"] = generated
+        self.write(vals)
         selection_label = dict(self._fields["runbot_test_status"].selection)[status]
         self.message_post(
             body=Markup("<b>Bug reproduction: %s</b> (test environment: %s)<br/>%s") % (selection_label, label, summary),
