@@ -24,10 +24,21 @@ class ScenarioError(Exception):
 # internal references) from colliding with data left on the remote DB by earlier runs.
 RUN_REF = "run"
 
+# search-type methods take a domain as first argument
+DOMAIN_METHODS = {"search", "search_read", "search_count"}
+
 
 def new_run_token():
     alphabet = string.ascii_uppercase + string.digits
     return "".join(secrets.choice(alphabet) for _ in range(4))
+
+
+def clean_domain(domain):
+    """Drop empty items the AI sometimes adds ([[]] -> [], [[], ["a","=",1]] -> [["a","=",1]]).
+    Newer Odoo versions reject an empty item inside a domain."""
+    if not isinstance(domain, list):
+        return domain
+    return [item for item in domain if not (isinstance(item, list) and not item)]
 
 
 def short_repr(obj, limit=300):
@@ -240,7 +251,10 @@ def format_result_text(status, summary, target_label, duration_s, step_outcomes)
 def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
     """Execute validated scenario steps against an authenticated RPC client.
 
-    Returns (status, summary, step_outcomes).
+    Returns (status, summary, step_outcomes, failure). 'failure' is {} unless the run stopped
+    on a problem with the scenario itself: {"repairable": True, "model": ...} when a setup step
+    failed or a reference could not be resolved (the AI may fix those), and {"repairable": False}
+    when an assertion did not match (never "repaired": that would hide a real bug).
     """
     steps = scenario["steps"]
     run_token = new_run_token()
@@ -274,7 +288,12 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
         except ScenarioError as exc:
             logline(f"#{index} [{step_type}] {step_id}: {model}.{method} -> ERROR - {exc}")
             step_outcomes.append(f"{index}. [FAIL] {step_id} ({model}.{method}) - {exc}")
-            return "error", f"Step '{step_id}' could not run: {exc}", step_outcomes
+            return "error", f"Step '{step_id}' could not run: {exc}", step_outcomes, {"repairable": True, "model": model}
+
+        if method in DOMAIN_METHODS:
+            args = list(args) if args else [[]]
+            if isinstance(args[0], list):
+                args[0] = clean_domain(args[0])
 
         logline(f"#{index} [{step_type}] {step_id}: {model}.{method} args={short_repr(args)} kwargs={short_repr(kwargs)}")
         t0 = time.time()
@@ -287,7 +306,13 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
                 logline(f"    FAILED in {time.time() - t0:.2f}s - {detail}")
                 logline(f"    Remote traceback:\n{str(fault.faultString or '')[:MAX_TRACE_CHARS]}")
                 step_outcomes.append(f"{index}. [FAIL] {step_id} ({model}.{method}) - {detail}")
-                return "error", f"Step '{step_id}' failed: {detail}", step_outcomes
+                hint = ""
+                if index == len(steps) and not any(st.get("type") == "assert" for st in steps):
+                    hint = (' This was the last step and the scenario has no assert step. If this error is '
+                            'the behaviour you are testing, change the step to "type": "assert" with '
+                            '"expect": "error".')
+                return ("error", f"Step '{step_id}' failed: {detail}" + hint, step_outcomes,
+                        {"repairable": True, "model": model})
             store_ref(refs, step_id, method, result)
             elapsed = time.time() - t0
             logline(f"    OK in {elapsed:.2f}s -> result={short_repr(result)}")
@@ -310,7 +335,7 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
         except ScenarioError as exc:
             logline(f"#{index} [{step_type}] {step_id}: assertion ref ERROR - {exc}")
             step_outcomes.append(f"{index}. [FAIL] {step_id} ({model}.{method}) - {exc}")
-            return "error", f"Step '{step_id}' could not run: {exc}", step_outcomes
+            return "error", f"Step '{step_id}' could not run: {exc}", step_outcomes, {"repairable": True, "model": model}
 
         fault_text_full = ""
         try:
@@ -356,16 +381,16 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
             step_outcomes.append(f"{index}. [PASS] {step_id} ({model}.{method}) -> {detail}")
 
     if mismatch_summary:
-        return "error", mismatch_summary, step_outcomes
+        return "error", mismatch_summary, step_outcomes, {"repairable": False}
     if assert_total == 0:
         summary = "All action steps succeeded (no assert step found; status left as Draft)."
         logline(summary)
-        return "draft", summary, step_outcomes
+        return "draft", summary, step_outcomes, {}
     if assert_bugs > 0:
         summary = (
             f"Bug reproduced ({assert_bugs}/{assert_total} assertions reproduced expected error; "
             f"{assert_passed} passed). Last: {last_detail}"
         )
-        return "bug_confirmed", summary, step_outcomes
+        return "bug_confirmed", summary, step_outcomes, {}
     summary = f"All {assert_passed}/{assert_total} assertions passed. Last: {last_detail}"
-    return "passed", summary, step_outcomes
+    return "passed", summary, step_outcomes, {}

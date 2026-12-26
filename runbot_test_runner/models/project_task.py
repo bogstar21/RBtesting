@@ -2,6 +2,7 @@
 """Runbot Test Runner on project.task: AI step translation + remote XML-RPC/JSON-RPC execution."""
 import json
 import os
+import re
 import socket
 import time
 import traceback
@@ -25,6 +26,7 @@ from .scenario_engine import (
 )
 
 SCENARIO_TIMEOUT = 240  # stay safely below Odoo's 300s worker limit_time_real
+MAX_AI_REPAIRS = 2      # how many times the AI may fix a scenario that failed while being set up
 
 
 class ProjectTask(models.Model):
@@ -219,9 +221,36 @@ class ProjectTask(models.Model):
                     self.runbot_scenario_json = generated
                     logline("AI translation succeeded.")
 
-                label, status, summary, step_outcomes = self._execute_scenario(
-                    logline, deadline=deadline, client_override=client_override,
-                )
+                repairs = 0
+                while True:
+                    label, status, summary, step_outcomes, failure = self._execute_scenario(
+                        logline, deadline=deadline, client_override=client_override,
+                    )
+                    # Self-repair: only for scenarios the AI wrote, only when a setup step failed
+                    # (never for a failed assertion), a limited number of times.
+                    if not (use_ai and status == "error" and failure.get("repairable")
+                            and repairs < MAX_AI_REPAIRS and deadline - time.time() > 60):
+                        break
+                    repairs += 1
+                    logline(f"Attempt {repairs} failed: {summary}")
+                    logline(f"Asking the AI to repair the scenario ({repairs}/{MAX_AI_REPAIRS})...")
+                    try:
+                        generated = translate_steps_to_json(
+                            self.env, self.runbot_steps_text, task_title=self.name,
+                            odoo_version=self._target_odoo_version(),
+                            repair={
+                                "previous_json": self.runbot_scenario_json,
+                                "error": summary,
+                                "outcomes": step_outcomes,
+                                "schema_hint": self._schema_hint(failure.get("model"), summary),
+                            },
+                        )
+                    except AITranslationError as exc:
+                        logline(f"The AI could not repair the scenario: {exc}")
+                        break
+                    self.runbot_scenario_json = generated
+                if repairs:
+                    summary += f" [the AI repaired the scenario {repairs} time(s)]"
         except AITranslationError as exc:
             summary = f"AI translation error: {exc}"
             logline(f"ERROR - {summary}")
@@ -283,8 +312,37 @@ class ProjectTask(models.Model):
             body=Markup("<b>Bug reproduction: %s</b> (test environment: %s)<br/>%s") % (selection_label, label, summary),
         )
 
+    def _schema_hint(self, model, error_text):
+        """Fields of the failing model, read live from the test environment. Gives the AI the real
+        field names, types and allowed values of that Odoo version when it repairs a scenario."""
+        if not model:
+            return ""
+        try:
+            label, url, db, login, key, allow_private = self._resolve_target_credentials()
+            client, uid = connect_and_authenticate(
+                url, db, login, key, allow_private=allow_private, timeout=20)
+            fields_info = client.execute_kw(
+                db, uid, key, model, "fields_get", [],
+                {"attributes": ["type", "required", "selection", "relation"]})
+        except Exception:
+            return ""
+        mentioned = set(re.findall(r"'(\w+)'", error_text or ""))
+        lines = []
+        for name in sorted(fields_info)[:300]:
+            info = fields_info[name]
+            bits = [info.get("type", "")]
+            if info.get("required"):
+                bits.append("required")
+            if info.get("relation"):
+                bits.append("-> " + info["relation"])
+            selection = info.get("selection") or []
+            if selection and (name in mentioned or len(selection) <= 12):
+                bits.append("values: " + "|".join(str(opt[0]) for opt in selection))
+            lines.append(f"{name}: {', '.join(bits)}")
+        return (f"Fields of {model} on this environment:\n" + "\n".join(lines))[:8000]
+
     def _execute_scenario(self, logline, deadline=None, client_override=None):
-        """Validate scenario, authenticate, and run steps. Returns (label, status, summary, outcomes)."""
+        """Validate scenario, authenticate, and run steps. Returns (label, status, summary, outcomes, failure)."""
         label, url, db, login, key, allow_private = self._resolve_target_credentials()
         if not (url and db and login and key):
             raise RemoteConnectionError(
@@ -309,7 +367,7 @@ class ProjectTask(models.Model):
                 logline=logline,
             )
 
-        status, summary, step_outcomes = execute_steps(
+        status, summary, step_outcomes, failure = execute_steps(
             client, db, uid, key, scenario, logline, deadline=deadline,
         )
-        return label, status, summary, step_outcomes
+        return label, status, summary, step_outcomes, failure

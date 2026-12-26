@@ -64,7 +64,7 @@ Rules:
 5. For "assert" steps:
    - Set "expect": "error" if reproducing a crash/ValidationError/UserError, optionally with "expect_error_contains": "<short substring>".
    - Set "expect": "success" if checking normal completion or wrong computed values, optionally with "expect_result": { ... } for dict subset matching or exact expected value.
-6. Include at least one "assert" step at the end representing the expected outcome or bug check.
+6. Include at least one "assert" step at the end representing the expected outcome or bug check. The step that performs the operation under test must itself be the assert step, never a plain action. If the description says it should fail, be blocked or show an error, use "expect": "error" (with "expect_error_contains"); otherwise use "expect": "success".
 7. The user message states the TARGET ODOO VERSION. Use only model/field names and selection values valid for THAT version. Important differences:
    - Odoo 17: product.template "type" is "consu" (goods, not tracked), "service", or "product" (storable).
    - Odoo 18 and 19: "type" is "consu" (goods), "service" or "combo". There is NO "product" value. A storable product is {"type": "consu", "is_storable": true}.
@@ -219,7 +219,28 @@ def resolve_ai_config(env):
     }
 
 
-def translate_steps_to_json(env, steps_text, task_title="", config_override=None, odoo_version=""):
+def _repair_text(repair):
+    """Extra prompt section used when a previous scenario failed (self-repair)."""
+    parts = [
+        "\n\nTHE PREVIOUS SCENARIO FAILED. Return the complete corrected scenario as JSON.",
+        "Previous scenario:\n" + (repair.get("previous_json") or ""),
+        "What happened:\n" + (repair.get("error") or ""),
+    ]
+    if repair.get("outcomes"):
+        parts.append("Steps so far:\n" + "\n".join(repair["outcomes"]))
+    if repair.get("schema_hint"):
+        parts.append("Live information from the test environment:\n" + repair["schema_hint"])
+    parts.append(
+        "Rules for the fix: change only what is needed to make the setup work (a wrong field or value, a record "
+        "that must be created instead of searched for, a wrong reference, a missing context or wizard). Never "
+        "weaken, remove or invert an assertion just to make the test pass: the scenario must still check what the "
+        "description says. If the failing step is the operation being tested and the description expects an "
+        'error, make that step an assert with "expect": "error".'
+    )
+    return "\n\n".join(parts)
+
+
+def translate_steps_to_json(env, steps_text, task_title="", config_override=None, odoo_version="", repair=None):
     """Convert plain-text reproduction steps into formatted, validated JSON string."""
     if not steps_text or not steps_text.strip():
         raise AITranslationError("Write the steps to reproduce first.")
@@ -229,6 +250,8 @@ def translate_steps_to_json(env, steps_text, task_title="", config_override=None
         header.append(f"Task title: {task_title}")
     header.append(f"TARGET ODOO VERSION: {odoo_version or 'unknown (assume 18.0)'}")
     user_prompt = "\n".join(header) + f"\n\nSteps to reproduce:\n{steps_text.strip()}"
+    if repair:
+        user_prompt += _repair_text(repair)
 
     provider = cfg["provider"]
     if provider == "openai":
