@@ -64,6 +64,7 @@ Rules:
 5. For "assert" steps:
    - Set "expect": "error" if reproducing a crash/ValidationError/UserError, optionally with "expect_error_contains": "<short substring>".
    - Set "expect": "success" if checking normal completion or wrong computed values, optionally with "expect_result": { ... } for dict subset matching or exact expected value.
+   - Set "expect": "error" if reproducing a crash/ValidationError/UserError, optionally with "expect_error_contains": "<1-2 distinctive words, e.g. 'delete' or 'lot'>".
 6. Include at least one "assert" step at the end representing the expected outcome or bug check. The step that performs the operation under test must itself be the assert step, never a plain action. If the description says it should fail, be blocked or show an error, use "expect": "error" (with "expect_error_contains"); otherwise use "expect": "success".
 7. The user message states the TARGET ODOO VERSION. Use only model/field names and selection values valid for THAT version. Important differences:
    - Odoo 17: product.template "type" is "consu" (goods, not tracked), "service", or "product" (storable).
@@ -75,7 +76,7 @@ Rules:
 11. Buttons that need a confirmation open a wizard and return an action instead of finishing. Pass context in "kwargs". For stock.picking "button_validate" use {"context": {"skip_immediate": true, "skip_backorder": true}}. For wizards, give {"active_model": "...", "active_ids": [...]} in the context, create the wizard record, then call its action method.
 12. Common buttons: sale.order "action_confirm"; purchase.order "button_confirm"; stock.picking "action_confirm" then "button_validate"; mrp.production "action_confirm" then "button_mark_done".
 13. Records that Odoo creates by itself (receipts from a purchase order, deliveries from a sale order, move lines, invoices) can only be found reliably through the parent record: "read" the parent's relational field (for example "picking_ids", "move_ids", "invoice_ids") instead of guessing a search domain. If a search is unavoidable, filter on "origin" equal to the parent's name read in an earlier step.
-8. Never hard-code database ids of existing records (companies, UoMs, picking types, locations, routes). Look them up first with a "search" step and use "$ref:<step_id>.result.0"."""
+8. Never hard-code database ids of existing records (companies, UoMs, picking types, locations, routes). Look them up first with a "search" step and use "$ref:<step_id>.result.0". For stock.warehouse and stock.picking.type, search with an empty domain [] (or filter by "code" only) — do NOT filter by company_id from search_company.result.0, because the first company returned may not have a warehouse.
 
 
 def guess_odoo_version(*texts):
