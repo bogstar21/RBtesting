@@ -76,8 +76,7 @@ Rules:
 11. Buttons that need a confirmation open a wizard and return an action instead of finishing. Pass context in "kwargs". For stock.picking "button_validate" use {"context": {"skip_immediate": true, "skip_backorder": true}}. For wizards, give {"active_model": "...", "active_ids": [...]} in the context, create the wizard record, then call its action method.
 12. Common buttons: sale.order "action_confirm"; purchase.order "button_confirm"; stock.picking "action_confirm" then "button_validate"; mrp.production "action_confirm" then "button_mark_done".
 13. Records that Odoo creates by itself (receipts from a purchase order, deliveries from a sale order, move lines, invoices) can only be found reliably through the parent record: "read" the parent's relational field (for example "picking_ids", "move_ids", "invoice_ids") instead of guessing a search domain. If a search is unavoidable, filter on "origin" equal to the parent's name read in an earlier step.
-8. Never hard-code database ids of existing records (companies, UoMs, picking types, locations, routes). Look them up first with a "search" step and use "$ref:<step_id>.result.0". For stock.warehouse and stock.picking.type, search with an empty domain [] (or filter by "code" only) — do NOT filter by company_id from search_company.result.0, because the first company returned may not have a warehouse.
-
+8. Never hard-code database ids of existing records (companies, UoMs, picking types, locations, routes). Look them up first with a "search" step and use "$ref:<step_id>.result.0". For stock.warehouse and stock.picking.type, search with an empty domain [] (or filter by "code" only) — do NOT filter by company_id from search_company.result.0, because the first company returned may not have a warehouse.""" 
 
 def guess_odoo_version(*texts):
     """Guess '18.0' / '17.0' / 'master' from a Runbot build name or URL such as 136979578-18-0-all."""
