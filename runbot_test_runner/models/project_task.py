@@ -221,7 +221,7 @@ class ProjectTask(models.Model):
                     self.runbot_scenario_json = generated
                     logline("AI translation succeeded.")
 
-                                repairs = 0
+                repairs = 0
                 while True:
                     label, status, summary, step_outcomes, failure = self._execute_scenario(
                         logline, deadline=deadline, client_override=client_override,
@@ -315,7 +315,7 @@ class ProjectTask(models.Model):
             body=Markup("<b>Bug reproduction: %s</b> (test environment: %s)<br/>%s") % (selection_label, label, summary),
         )
 
-        def _schema_hint(self, model, error_text):
+    def _schema_hint(self, model, error_text):
         """Fields of the models named in the error (plus the failing step's model), read live from the
         test environment. Gives the AI the real field names, types and allowed values of that version."""
         wanted = []
