@@ -1,0 +1,11 @@
+.o_ai_credit_systray {
+    .o_ai_credit_panel {
+        position: absolute;
+        top: 100%;
+        right: 0;
+        width: 280px;
+        z-index: 1050;
+        border-radius: 0;
+        color: #111111;
+    }
+}

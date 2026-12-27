@@ -1,0 +1,5 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_ai_credit_cost_user,ai.credit.cost user,model_ai_credit_cost,base.group_user,1,0,0,0
+access_ai_credit_cost_admin,ai.credit.cost admin,model_ai_credit_cost,base.group_system,1,1,1,1
+access_ai_credit_usage_user,ai.credit.usage user,model_ai_credit_usage,base.group_user,1,1,1,0
+access_ai_credit_usage_admin,ai.credit.usage admin,model_ai_credit_usage,base.group_system,1,1,1,1

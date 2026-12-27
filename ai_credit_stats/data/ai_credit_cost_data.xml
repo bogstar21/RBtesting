@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="1">
+        <record id="cost_email_draft" model="ai.credit.cost">
+            <field name="name">Email drafts</field>
+            <field name="code">email_draft</field>
+            <field name="example_prompt">Summarize the chatter and write a follow-up email.</field>
+            <field name="estimated_cost">0.03</field>
+        </record>
+        <record id="cost_ai_fields" model="ai.credit.cost">
+            <field name="name">AI fields</field>
+            <field name="code">ai_fields</field>
+            <field name="example_prompt">Identify the industry sector for this contact.</field>
+            <field name="estimated_cost">0.04</field>
+        </record>
+        <record id="cost_open_view" model="ai.credit.cost">
+            <field name="name">Open a view</field>
+            <field name="code">open_view</field>
+            <field name="example_prompt">Show me the leads in progress.</field>
+            <field name="estimated_cost">0.04</field>
+        </record>
+        <record id="cost_update_field" model="ai.credit.cost">
+            <field name="name">Update a field with AI</field>
+            <field name="code">update_field</field>
+            <field name="example_prompt">Rewrite this product description in a friendlier tone.</field>
+            <field name="estimated_cost">0.04</field>
+        </record>
+        <record id="cost_project_pdf" model="ai.credit.cost">
+            <field name="name">Create a project and tasks from a PDF</field>
+            <field name="code">project_pdf</field>
+            <field name="example_prompt">Create a project and tasks based on this PDF.</field>
+            <field name="estimated_cost">0.05</field>
+        </record>
+        <record id="cost_update_records" model="ai.credit.cost">
+            <field name="name">Update records</field>
+            <field name="code">update_records</field>
+            <field name="example_prompt">Reassign my leads to Marc Demo.</field>
+            <field name="estimated_cost">0.11</field>
+        </record>
+        <record id="cost_image_editing" model="ai.credit.cost">
+            <field name="name">Image editing</field>
+            <field name="code">image_editing</field>
+            <field name="example_prompt">Improve the image of my product.</field>
+            <field name="estimated_cost">0.11</field>
+        </record>
+        <record id="cost_agentic_auto" model="ai.credit.cost">
+            <field name="name">Agentic automations</field>
+            <field name="code">agentic_auto</field>
+            <field name="example_prompt">Create an agent and run its initial execution.</field>
+            <field name="estimated_cost">0.12</field>
+        </record>
+        <record id="cost_ai_website" model="ai.credit.cost">
+            <field name="name">AI website</field>
+            <field name="code">ai_website</field>
+            <field name="example_prompt">Create a page.</field>
+            <field name="estimated_cost">0.15</field>
+        </record>
+    </data>
+</odoo>

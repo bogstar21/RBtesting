@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="ai_credit_stats.AiCreditSystray">
+        <div class="o_ai_credit_systray position-relative d-flex align-items-center">
+            <button type="button"
+                    t-on-click="toggleDropdown"
+                    t-attf-class="btn btn-sm d-flex align-items-center gap-1 #{state.is_low ? 'text-danger fw-bold' : 'text-reset'}"
+                    title="Créditos de IA restantes">
+                <i class="fa fa-bolt"/>
+                <span t-esc="state.remaining.toFixed(2)"/>
+            </button>
+
+            <div t-if="state.open" class="o_ai_credit_panel shadow-sm bg-white border p-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="fw-bold text-dark">AI Credits</span>
+                    <span t-attf-class="badge #{state.is_low ? 'bg-danger' : 'bg-success'}">
+                        <t t-esc="state.remaining.toFixed(2)"/> rest.
+                    </span>
+                </div>
+
+                <div class="progress mb-2" style="height: 6px; border-radius: 0;">
+                    <div role="progressbar"
+                         t-attf-class="progress-bar #{state.is_low ? 'bg-danger' : 'bg-success'}"
+                         t-attf-style="width: #{state.percent_used}%;"/>
+                </div>
+                <div class="d-flex justify-content-between small text-muted mb-3">
+                    <span>Usado: <t t-esc="state.used.toFixed(2)"/></span>
+                    <span>Total: <t t-esc="state.budget.toFixed(2)"/></span>
+                </div>
+
+                <div class="input-group input-group-sm mb-3">
+                    <select class="form-select" t-model="state.selectedCostId">
+                        <t t-foreach="state.costs" t-as="c" t-key="c.id">
+                            <option t-att-value="c.id">
+                                <t t-esc="c.name"/> (<t t-esc="c.cost.toFixed(2)"/>)
+                            </option>
+                        </t>
+                    </select>
+                    <button type="button" class="btn btn-dark" t-on-click="quickAdd">+1</button>
+                </div>
+
+                <div t-if="state.recent.length" class="border-top pt-2 mb-2">
+                    <div class="small text-muted mb-1">Últimos movimientos</div>
+                    <t t-foreach="state.recent" t-as="r" t-key="r.id">
+                        <div class="d-flex justify-content-between small py-1 border-bottom">
+                            <span class="text-truncate me-2"><t t-esc="r.feature"/></span>
+                            <span class="fw-semibold">-<t t-esc="r.credits.toFixed(2)"/></span>
+                        </div>
+                    </t>
+                </div>
+
+                <button type="button" class="btn btn-outline-dark btn-sm w-100 mt-1" t-on-click="openUsageView">
+                    Ver historial completo
+                </button>
+            </div>
+        </div>
+    </t>
+</templates>

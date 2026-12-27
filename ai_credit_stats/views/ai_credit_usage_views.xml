@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_ai_credit_usage_list" model="ir.ui.view">
+        <field name="name">ai.credit.usage.list</field>
+        <field name="model">ai.credit.usage</field>
+        <field name="arch" type="xml">
+            <list editable="top">
+                <field name="date"/>
+                <field name="user_id"/>
+                <field name="cost_id"/>
+                <field name="quantity"/>
+                <field name="credits_used" sum="Total consumido"/>
+                <field name="note"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_ai_credit_usage_graph" model="ir.ui.view">
+        <field name="name">ai.credit.usage.graph</field>
+        <field name="model">ai.credit.usage</field>
+        <field name="arch" type="xml">
+            <graph string="Consumo de Créditos IA" type="bar">
+                <field name="cost_id"/>
+                <field name="credits_used" type="measure"/>
+            </graph>
+        </field>
+    </record>
+
+    <record id="action_ai_credit_usage" model="ir.actions.act_window">
+        <field name="name">Consumo de Créditos IA</field>
+        <field name="res_model">ai.credit.usage</field>
+        <field name="view_mode">list,graph,pivot,form</field>
+    </record>
+</odoo>

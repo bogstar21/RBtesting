@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_ai_credit_root" name="AI Credits" sequence="95"/>
+    <menuitem id="menu_ai_credit_usage" name="Consumo" parent="menu_ai_credit_root" action="action_ai_credit_usage" sequence="10"/>
+    <menuitem id="menu_ai_credit_cost" name="Tabla de Costes" parent="menu_ai_credit_root" action="action_ai_credit_cost" sequence="20"/>
+</odoo>

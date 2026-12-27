@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form_ai_credits" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.ai.credits</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="base_setup.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//form" position="inside">
+                <app data-string="AI Credits" string="AI Credits" name="ai_credit_stats">
+                    <block title="Presupuesto y Alertas de Créditos IA" name="ai_credits_settings">
+                        <setting string="Presupuesto inicial" help="Total de créditos disponibles para calcular el saldo restante.">
+                            <field name="ai_initial_credits"/>
+                        </setting>
+                        <setting string="Avisar saldo bajo" help="Marca en rojo el widget cuando los créditos restantes bajen del umbral.">
+                            <field name="ai_warn_enabled"/>
+                            <div class="mt-2" invisible="not ai_warn_enabled">
+                                <label for="ai_warn_threshold" class="me-2"/>
+                                <field name="ai_warn_threshold" class="oe_inline"/>
+                                <br/>
+                                <label for="ai_warn_email" class="me-2 mt-1"/>
+                                <field name="ai_warn_email" placeholder="it@tuempresa.com" class="oe_inline"/>
+                            </div>
+                        </setting>
+                    </block>
+                </app>
+            </xpath>
+        </field>
+    </record>
+</odoo>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_ai_credit_cost_list" model="ir.ui.view">
+        <field name="name">ai.credit.cost.list</field>
+        <field name="model">ai.credit.cost</field>
+        <field name="arch" type="xml">
+            <list editable="bottom">
+                <field name="name"/>
+                <field name="code"/>
+                <field name="estimated_cost"/>
+                <field name="example_prompt"/>
+                <field name="active"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_ai_credit_cost" model="ir.actions.act_window">
+        <field name="name">Tabla de Costes Estimados</field>
+        <field name="res_model">ai.credit.cost</field>
+        <field name="view_mode">list,form</field>
+    </record>
+</odoo>
