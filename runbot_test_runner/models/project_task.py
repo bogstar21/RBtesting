@@ -221,7 +221,7 @@ class ProjectTask(models.Model):
                     self.runbot_scenario_json = generated
                     logline("AI translation succeeded.")
 
-                repairs = 0
+                                repairs = 0
                 while True:
                     label, status, summary, step_outcomes, failure = self._execute_scenario(
                         logline, deadline=deadline, client_override=client_override,
@@ -234,6 +234,8 @@ class ProjectTask(models.Model):
                     repairs += 1
                     logline(f"Attempt {repairs} failed: {summary}")
                     logline(f"Asking the AI to repair the scenario ({repairs}/{MAX_AI_REPAIRS})...")
+                    hint = self._schema_hint(failure.get("model"), summary)
+                    logline(f"Live field list sent to the AI: {len(hint)} characters")
                     try:
                         generated = translate_steps_to_json(
                             self.env, self.runbot_steps_text, task_title=self.name,
@@ -242,7 +244,7 @@ class ProjectTask(models.Model):
                                 "previous_json": self.runbot_scenario_json,
                                 "error": summary,
                                 "outcomes": step_outcomes,
-                                "schema_hint": self._schema_hint(failure.get("model"), summary),
+                                "schema_hint": hint,
                             },
                         )
                     except AITranslationError as exc:
@@ -250,7 +252,8 @@ class ProjectTask(models.Model):
                         break
                     self.runbot_scenario_json = generated
                 if repairs:
-                    summary += f" [the AI repaired the scenario {repairs} time(s)]"
+                    summary += (f" [the AI repaired the scenario {repairs} time(s)]" if status != "error"
+                                else f" [the AI tried to fix the scenario {repairs} time(s) without success]")
         except AITranslationError as exc:
             summary = f"AI translation error: {exc}"
             logline(f"ERROR - {summary}")
@@ -312,34 +315,45 @@ class ProjectTask(models.Model):
             body=Markup("<b>Bug reproduction: %s</b> (test environment: %s)<br/>%s") % (selection_label, label, summary),
         )
 
-    def _schema_hint(self, model, error_text):
-        """Fields of the failing model, read live from the test environment. Gives the AI the real
-        field names, types and allowed values of that Odoo version when it repairs a scenario."""
-        if not model:
+        def _schema_hint(self, model, error_text):
+        """Fields of the models named in the error (plus the failing step's model), read live from the
+        test environment. Gives the AI the real field names, types and allowed values of that version."""
+        wanted = []
+        for name in re.findall(r"model '([\w.]+)'", error_text or "") + [model]:
+            if name and name not in wanted:
+                wanted.append(name)
+        wanted = wanted[:2]
+        if not wanted:
             return ""
         try:
             label, url, db, login, key, allow_private = self._resolve_target_credentials()
             client, uid = connect_and_authenticate(
                 url, db, login, key, allow_private=allow_private, timeout=20)
-            fields_info = client.execute_kw(
-                db, uid, key, model, "fields_get", [],
-                {"attributes": ["type", "required", "selection", "relation"]})
         except Exception:
             return ""
         mentioned = set(re.findall(r"'(\w+)'", error_text or ""))
-        lines = []
-        for name in sorted(fields_info)[:300]:
-            info = fields_info[name]
-            bits = [info.get("type", "")]
-            if info.get("required"):
-                bits.append("required")
-            if info.get("relation"):
-                bits.append("-> " + info["relation"])
-            selection = info.get("selection") or []
-            if selection and (name in mentioned or len(selection) <= 12):
-                bits.append("values: " + "|".join(str(opt[0]) for opt in selection))
-            lines.append(f"{name}: {', '.join(bits)}")
-        return (f"Fields of {model} on this environment:\n" + "\n".join(lines))[:8000]
+        blocks = []
+        for model_name in wanted:
+            try:
+                fields_info = client.execute_kw(
+                    db, uid, key, model_name, "fields_get", [],
+                    {"attributes": ["type", "required", "selection", "relation"]})
+            except Exception:
+                continue
+            lines = []
+            for name in sorted(fields_info)[:300]:
+                info = fields_info[name]
+                bits = [info.get("type", "")]
+                if info.get("required"):
+                    bits.append("required")
+                if info.get("relation"):
+                    bits.append("-> " + info["relation"])
+                selection = info.get("selection") or []
+                if selection and (name in mentioned or len(selection) <= 12):
+                    bits.append("values: " + "|".join(str(opt[0]) for opt in selection))
+                lines.append(f"{name}: {', '.join(bits)}")
+            blocks.append((f"Fields of {model_name} on this environment:\n" + "\n".join(lines))[:6000])
+        return "\n\n".join(blocks)
 
     def _execute_scenario(self, logline, deadline=None, client_override=None):
         """Validate scenario, authenticate, and run steps. Returns (label, status, summary, outcomes, failure)."""

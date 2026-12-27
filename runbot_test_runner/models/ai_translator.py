@@ -70,7 +70,7 @@ Rules:
    - Odoo 18 and 19: "type" is "consu" (goods), "service" or "combo". There is NO "product" value. A storable product is {"type": "consu", "is_storable": true}.
    - Odoo 17, 18 and 19: stock.move and stock.move.line use "quantity" (the old "qty_done" and "quantity_done" no longer exist).
    If the version is unknown, prefer the Odoo 18 conventions.
-9. The remote database is REUSED across runs and already contains demo data (e.g. a warehouse with short name "WH"), so unique-constrained values must differ every run. Append the built-in run token "${ref:run.id}" (4 random letters/digits) to every value that must be unique: warehouse "code" (max 5 chars, so use e.g. "W${ref:run.id}"), warehouse/product/partner/location names, product "default_code", partner "ref". Example: {"name": "Test Co ${ref:run.id}"}. Never use "run" as a step id.
+9. The remote database is REUSED across runs and already contains demo data (e.g. a warehouse with short name "WH"), so unique-constrained values must differ every run. Append the built-in run token "${ref:run.id}" (4 random letters/digits) to every value that must be unique: warehouse "code" (max 5 chars, so use e.g. "W${ref:run.id}"), warehouse/product/partner/location names, product "default_code", partner "ref". Example: {"name": "Test Co ${ref:run.id}"}. Never use "run" as a step id. Exception: when the scenario deliberately tests a uniqueness error (duplicate warehouse code, duplicate reference), first create a record with the value (token included), then create a second one with exactly the same value and make that second step an assert with "expect": "error". Never rely on a demo record already holding the value.
 10. Only public methods can be called over RPC: names starting with "_" (for example _create_invoices) fail. Use the public button or a wizard instead.
 11. Buttons that need a confirmation open a wizard and return an action instead of finishing. Pass context in "kwargs". For stock.picking "button_validate" use {"context": {"skip_immediate": true, "skip_backorder": true}}. For wizards, give {"active_model": "...", "active_ids": [...]} in the context, create the wizard record, then call its action method.
 12. Common buttons: sale.order "action_confirm"; purchase.order "button_confirm"; stock.picking "action_confirm" then "button_validate"; mrp.production "action_confirm" then "button_mark_done".
@@ -234,7 +234,7 @@ def _repair_text(repair):
         "Rules for the fix: change only what is needed to make the setup work (a wrong field or value, a record "
         "that must be created instead of searched for, a wrong reference, a missing context or wizard). Never "
         "weaken, remove or invert an assertion just to make the test pass: the scenario must still check what the "
-        "description says. If the failing step is the operation being tested and the description expects an "
+        "description says. If the error is about an invalid field or value, use only field names and values that appear in the live field list. If the failing step is the operation being tested and the description expects an "
         'error, make that step an assert with "expect": "error".'
     )
     return "\n\n".join(parts)

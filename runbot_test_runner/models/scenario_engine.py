@@ -349,9 +349,13 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
 
         elapsed = time.time() - t0
         logline(f"    Assertion: expected={expect}, got={outcome} in {elapsed:.2f}s - {detail}")
-
         if outcome != expect:
-            mismatch_summary = f"Step '{step_id}': expected {expect} but got {outcome} - {detail}"
+            if expect == "error":
+                mismatch_summary = (
+                    f"Step '{step_id}': the operation succeeded ({detail}) but an error was expected, so the bug "
+                    "was NOT reproduced here. Check that the scenario creates the same situation as the ticket.")
+            else:
+                mismatch_summary = f"Step '{step_id}': expected success but it failed - {detail}"
             step_outcomes.append(f"{index}. [FAIL] {step_id} ({model}.{method}) - {mismatch_summary}")
             break
 
