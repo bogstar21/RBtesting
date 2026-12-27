@@ -358,9 +358,9 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
                 mismatch_summary = f"Step '{step_id}': expected success but it failed - {detail}"
             step_outcomes.append(f"{index}. [FAIL] {step_id} ({model}.{method}) - {mismatch_summary}")
             break
-
+            
         if expect == "error" and expect_error_contains:
-             needle = str(expect_error_contains)
+            needle = str(expect_error_contains)
             norm_needle = re.sub(r"\s+", "", needle.lower())
             norm_detail = re.sub(r"\s+", "", detail.lower())
             norm_full = re.sub(r"\s+", "", fault_text_full.lower())
@@ -370,8 +370,7 @@ def execute_steps(client, db, uid, key, scenario, logline, deadline=None):
                 )
                 step_outcomes.append(f"{index}. [FAIL] {step_id} ({model}.{method}) - {mismatch_summary}")
                 break
-
-
+                
         if expect == "success" and has_expect_result:
             ok, reason = check_expect_result(result, expect_result)
             if not ok:
